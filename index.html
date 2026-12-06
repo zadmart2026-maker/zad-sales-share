@@ -316,6 +316,7 @@ tbody tr.drill td:first-child::after{content:" ‹";color:var(--muted)}
     <button data-tab="order" id="tabOrder" hidden>اقتراح الطلب</button>
     <button data-tab="offers" id="tabOffers" hidden>العروض والخصومات</button>
     <button data-tab="voids" id="tabVoids" hidden>الممسوح عن الكاش</button>
+    <button data-tab="members" id="tabMembers" hidden>الزبائن المسجلين</button>
   </nav>
 
   <main id="main">
@@ -668,6 +669,46 @@ tbody tr.drill td:first-child::after{content:" ‹";color:var(--muted)}
         <p class="hint" style="margin-bottom:8px">كمية 100 فأكثر أو قيمة 500 فأكثر في سطر واحد، غالباً باركود أُدخل في خانة الكمية ثم مُسح. لا تمثل خسارة، لكن تكرارها عند نفس الكاشير يستحق التدريب.</p>
         <div id="tblVdBad"></div></div>
     </section>
+
+    <!-- الزبائن المسجلين (بطاقة النقاط) -->
+    <section class="panel" data-panel="members" hidden>
+      <p class="hint" style="margin:0 0 12px">الزبائن المسجلين على بطاقة النقاط في Solid Soft، مع كل فاتورة دخل فيها الكاشير رقم البطاقة أو التلفون. البطاقات (أعلى) للفترة المحددة، وملف الزبون والشرائح لكل تاريخه حتى نهاية الفترة. <b>بيانات شخصية</b>: لا تشاركها خارج الشركة.</p>
+      <div class="tiles" id="mbTiles"></div>
+      <div class="card"><h3>ابحث عن زبون</h3>
+        <div class="of-bar">
+          <input type="search" id="mbQ" list="mbList" placeholder="رقم التلفون أو الاسم أو رقم البطاقة" style="min-width:300px" autocomplete="off">
+          <datalist id="mbList"></datalist>
+          <span class="hint" id="mbQInfo">اكتب الرقم أو جزء من الاسم ثم Enter</span>
+        </div>
+        <div id="tblMbFind"></div>
+      </div>
+      <div id="mbProfile" hidden>
+        <div class="card"><div class="card-h"><h3 id="mbpTitle"></h3><button class="btn" id="mbpClose" type="button">إغلاق</button></div>
+          <div class="tiles" id="mbpTiles"></div><p class="hint" id="mbpHabit"></p></div>
+        <div class="grid2">
+          <div class="card"><h3>مشترياته شهرياً</h3><div class="chart" id="chMbpMonth" style="height:220px"></div></div>
+          <div class="card"><h3>أيام زيارته</h3><div class="chart" id="chMbpDow" style="height:220px"></div></div>
+        </div>
+        <div class="grid2">
+          <div class="card"><h3>الأقسام التي يشتري منها</h3>
+            <p class="hint" style="margin-bottom:8px"><b>مقارنة بالزبائن</b> = حصة القسم من مشترياته ÷ حصته من مبيعات المحل في نفس الفترة. أكبر من 1 = يشتري منه أكثر من المعتاد، و0 = لا يشتري منه أبداً (فرصة عرض).</p>
+            <div id="tblMbpCat"></div></div>
+          <div class="card"><h3>الأصناف التي يشتريها</h3><div id="tblMbpItem"></div></div>
+        </div>
+        <div class="card"><h3>فواتيره</h3><div id="tblMbpInv"></div></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>شرائح الزبائن المسجلين والإجراء المقترح</h3>
+          <p class="hint" style="margin-bottom:8px">اضغط على الشريحة لعرض أسماء زبائنها وأرقامهم (يمكن تصديرها للتواصل معهم).</p>
+          <div class="chart" id="chMbSeg" style="height:240px"></div><div id="tblMbSeg"></div></div>
+        <div class="card"><h3>تسجيلات جديدة أسبوعياً (أول فاتورة على البطاقة)</h3><div class="chart" id="chMbNew" style="height:240px"></div>
+          <h3 style="margin-top:14px">كم مرة زاروا؟</h3><div class="chart" id="chMbVisits" style="height:200px"></div></div>
+      </div>
+      <div class="card" id="mbSegCard" hidden><h3 id="mbSegTitle"></h3><div id="tblMbSegList"></div></div>
+      <div class="card"><h3>كل الزبائن المسجلين</h3>
+        <p class="hint" style="margin-bottom:8px">اضغط على أي زبون لفتح ملفه.</p>
+        <div id="tblMembers"></div></div>
+    </section>
   </main>
 </div>
 
@@ -827,7 +868,7 @@ const S = {
   from: null, to: null, cmp: 'prev', branch: '', fam: [[], [], [], [], []], hasFam: false, catLevel: 1, tab: 'overview', dirty: new Set(),
   cur: store.get('zad.cur', 'د.أ'), net: true, cutoff: +store.get('zad.cutoff', '4'), gran: 'month', itMetric: 'sales', mov: 'up', pairOrder: 'lift', preset: '30',
 };
-const TABS = ['overview', 'time', 'items', 'alerts', 'cats', 'targets', 'expiry', 'floors', 'customers', 'basket', 'ops', 'supp', 'order', 'offers', 'voids'];
+const TABS = ['overview', 'time', 'items', 'alerts', 'cats', 'targets', 'expiry', 'floors', 'customers', 'basket', 'ops', 'supp', 'order', 'offers', 'voids', 'members'];
 
 /* ============ واجهة الانتظار والأخطاء ============ */
 let busyN = 0;
@@ -872,6 +913,9 @@ const REF_TABLES = [
   { file: 'offers.csv.gz', t: 'offers', cols: { offer: 'VARCHAR', seq: 'VARCHAR', code: 'VARCHAR', descr: 'VARCHAR', type: 'INTEGER', price: 'DOUBLE', qty: 'DOUBLE', free: 'DOUBLE',
     valid_from: 'DATE', valid_to: 'DATE', voided: 'INTEGER', price_val: 'DOUBLE', disc: 'DOUBLE' } },
   { file: 'withdrawals.csv.gz', t: 'withdrawals', cols: { wno: 'VARCHAR', date: 'DATE', type: 'VARCHAR', seq: 'VARCHAR', code: 'VARCHAR', qty: 'DOUBLE', per: 'DOUBLE', cost: 'DOUBLE', posted: 'INTEGER', branch: 'INTEGER' } },
+  // زبائن بطاقة النقاط (GoldenCustomer): no = رقم البطاقة كما يصل في عمود cust بالمبيعات. بيانات شخصية: الملف يُقرأ فقط بصلاحية «الزبائن المسجلين»
+  { file: 'members.csv.gz', t: 'members', cols: { no: 'VARCHAR', name: 'VARCHAR', tel: 'VARCHAR', sex: 'INTEGER', dob: 'DATE', points: 'DOUBLE', visits: 'INTEGER',
+    last_visit: 'DATE', first_inv: 'DATE', active: 'INTEGER', class: 'INTEGER' } },
 ];
 /** التوالف بالكلفة بين تاريخين (سندات إخراج من نوع توالف)، مع فلتر العائلات إن وُجد */
 const WASTE = `withdrawals w JOIN withdraw_types wt ON wt.type = w.type AND wt.damaged = 1`;
@@ -1101,7 +1145,7 @@ $('#tabs').addEventListener('click', async e => {
 });
 async function renderTab(t) {
   $$('.panel[data-panel]').forEach(p => p.hidden = p.dataset.panel !== t);
-  const fn = { overview: renderOverview, time: renderTime, items: renderItems, alerts: renderAlerts, cats: renderCats, targets: renderTargets, expiry: renderExpiry, floors: renderFloors, customers: renderCustomers, basket: renderBasket, ops: renderOps, supp: renderSupp, order: renderOrder, offers: renderOffers, voids: renderVoids }[t];
+  const fn = { overview: renderOverview, time: renderTime, items: renderItems, alerts: renderAlerts, cats: renderCats, targets: renderTargets, expiry: renderExpiry, floors: renderFloors, customers: renderCustomers, basket: renderBasket, ops: renderOps, supp: renderSupp, order: renderOrder, offers: renderOffers, voids: renderVoids, members: renderMembers }[t];
   await fn();
   S.dirty.delete(t);
 }
@@ -2198,6 +2242,165 @@ async function renderCustomers() {
     { k: 'cust', l: 'رقم الزبون', f: 'text' }, { k: 'v', l: 'الزيارات', f: 'int' }, { k: 's', l: 'المشتريات', f: 'money' },
     { k: 'a', l: 'متوسط الفاتورة', f: 'money' }, { k: 'last', l: 'آخر زيارة', f: 'text' },
   ], tcust, { limit: 12, search: true, name: 'top-customers' });
+}
+
+/* ============ الزبائن المسجلين (بطاقة النقاط) ============ */
+// الشرائح تُحسب لكل تاريخ الزبون حتى نهاية الفترة المحددة (الترتيب في CASE مهم: الجديد قبل الوفي)
+const MB_SEG = {
+  champ: ['الأوفياء', 'زاروا 4 مرات أو أكثر وآخر زيارة خلال أسبوعين — كافئهم (نقاط إضافية أو هدية صغيرة) وحافظ عليهم'],
+  active: ['نشطون', 'زاروا خلال آخر 30 يوماً — اعرض عليهم أصنافاً من أقسام لا يشترون منها'],
+  new: ['جدد', 'أول زيارة خلال آخر 30 يوماً وزاروا مرة أو مرتين — رسالة ترحيب وعرض للزيارة الثانية'],
+  risk: ['بدأوا يغيبون', 'آخر زيارة قبل 31–60 يوماً — تواصل معهم بعرض قبل أن تخسرهم'],
+  lost: ['منقطعون', 'لا زيارة منذ أكثر من 60 يوماً — حملة استعادة بعرض قوي'],
+  none: ['بدون فواتير على البطاقة', 'مسجلون بلا أي فاتورة باسمهم — ذكّر الكاشيرية بطلب رقم الزبون عند كل فاتورة'],
+};
+const MB_ORDER = ['champ', 'active', 'new', 'risk', 'lost', 'none'];
+const MB_POINT_VALUE = 0.01;   // قيمة النقطة حسب إعداد Solid Soft (POSCompanyInfo.PointValue)
+const DOW_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+let MB_MAP = new Map();
+/** رقم تلفون بدون رموز ومقدمة الدولة والصفر الأول (يقبل الأرقام العربية) */
+const mbDigits = s => {
+  let d = String(s ?? '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g, '');
+  if (d.startsWith('00962')) d = d.slice(5); else if (d.startsWith('962')) d = d.slice(3);
+  return d.replace(/^0+/, '');
+};
+const mbCols = () => [
+  { k: 'name', l: 'الاسم', f: 'text' }, { k: 'tel', l: 'التلفون', f: 'text' }, { k: 'no', l: 'البطاقة', f: 'text' },
+  { k: 'v', l: 'الزيارات', f: 'int' }, { k: 's', l: 'المشتريات', f: 'money' }, { k: 'avg', l: 'متوسط الفاتورة', f: 'money' },
+  { k: 'gap', l: 'يزور كل (يوم)', f: 'num1' }, { k: 'last', l: 'آخر زيارة', f: 'text' }, { k: 'rec', l: 'منذ (يوم)', f: 'int' },
+  { k: 'points', l: 'النقاط', f: 'int' }, { k: 'segn', l: 'الشريحة', f: 'text' },
+];
+const MB_SEL = `*, strftime(d1, '%Y-%m-%d') AS firsts, strftime(d2, '%Y-%m-%d') AS last`;
+const mbRows = rows => rows.map(r => ({ ...r, segn: MB_SEG[r.seg][0] }));
+
+async function renderMembers() {
+  const to = `DATE '${S.to}'`;
+  await q(`CREATE OR REPLACE TABLE mbs AS
+    WITH i AS (SELECT cust, inv, MIN(d) AS d, SUM(amount) AS amt FROM sv WHERE cust IS NOT NULL AND inv NOT LIKE 'R|%' AND d <= ${to} GROUP BY cust, inv),
+    a AS (SELECT cust, COUNT(*) AS v, SUM(amt)::DOUBLE AS s, MIN(d) AS d1, MAX(d) AS d2 FROM i GROUP BY cust),
+    b AS (SELECT m.no, trim(m.name) AS name, m.tel, m.points, m.visits AS pvisits, COALESCE(a.v, 0) AS v, COALESCE(a.s, 0) AS s, a.s / a.v AS avg, a.d1, a.d2,
+      date_diff('day', a.d2, ${to}) AS rec, date_diff('day', a.d1, ${to}) AS age,
+      CASE WHEN a.v > 1 THEN date_diff('day', a.d1, a.d2) / (a.v - 1) END AS gap
+      FROM members m LEFT JOIN a ON a.cust = m.no)
+    SELECT *, CASE WHEN v = 0 THEN 'none' WHEN age <= 30 AND v <= 2 THEN 'new' WHEN rec <= 14 AND v >= 4 THEN 'champ'
+      WHEN rec <= 30 THEN 'active' WHEN rec <= 60 THEN 'risk' ELSE 'lost' END AS seg FROM b`);
+
+  // بطاقات الفترة المحددة
+  const t = (await q(`SELECT COUNT(*) n, COUNT(m.no) ni, SUM(c.amt)::DOUBLE s, SUM(c.amt) FILTER (WHERE m.no IS NOT NULL)::DOUBLE sm,
+      AVG(c.amt) FILTER (WHERE m.no IS NOT NULL)::DOUBLE am, AVG(c.amt) FILTER (WHERE m.no IS NULL)::DOUBLE an, COUNT(DISTINCT m.no) nc
+    FROM cinv c LEFT JOIN members m ON m.no = c.cust`))[0];
+  const g = (await q(`SELECT COUNT(*) n, COUNT(*) FILTER (WHERE d1 BETWEEN DATE '${S.from}' AND ${to}) nw, SUM(points)::DOUBLE pts FROM mbs`))[0];
+  $('#mbTiles').innerHTML = [
+    ['الزبائن المسجلين', F.int(g.n), 'أول فاتورة لهم في الفترة: ' + F.int(g.nw)],
+    ['زاروا في الفترة', F.int(t.nc), F.pct(t.nc / (g.n || 1)) + ' من المسجلين'],
+    ['فواتير على البطاقة', F.pct(t.ni / (t.n || 1)), F.int(t.ni) + ' فاتورة · ' + F.pct((t.sm || 0) / (t.s || 1)) + ' من المبيعات'],
+    ['فاتورة المسجل مقابل غيره', F.money(t.am), 'غير المسجل: ' + F.money(t.an) + (t.am && t.an ? ' (' + (t.am >= t.an ? '+' : '') + F.pct(t.am / t.an - 1) + ')' : '')],
+    ['رصيد النقاط عند الزبائن', F.int(g.pts), 'قيمتها ≈ ' + F.money((g.pts || 0) * MB_POINT_VALUE)],
+  ].map(([l, v, s]) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+
+  // البحث
+  const all = await q(`SELECT no, name, tel FROM mbs ORDER BY name`);
+  MB_MAP = new Map(all.map(r => [[r.name, r.tel, r.no].filter(Boolean).join(' — '), r.no]));
+  $('#mbList').innerHTML = [...MB_MAP.keys()].map(k => `<option value="${esc(k)}">`).join('');
+
+  // الشرائح
+  const sg = await q(`SELECT seg, COUNT(*) n, SUM(s)::DOUBLE sm, AVG(v)::DOUBLE av, AVG(avg)::DOUBLE aa, AVG(rec)::DOUBLE ar FROM mbs GROUP BY seg`);
+  const tm = sg.reduce((a, r) => a + r.sm, 0) || 1;
+  const rr = MB_ORDER.map(k => sg.find(r => r.seg === k)).filter(Boolean).map(r => ({ ...r, name: MB_SEG[r.seg][0], act: MB_SEG[r.seg][1], ss: r.sm / tm }));
+  hbar('chMbSeg', rr.map(r => r.name), [{ name: 'عدد الزبائن', color: css('--s1'), data: rr.map(r => r.n) }], { fmt: F.int });
+  new Table($('#tblMbSeg'), [
+    { k: 'name', l: 'الشريحة والإجراء المقترح', f: 'text', cls: 'wrap', html: x => `<b>${esc(x.name)}</b><div class="hint">${esc(x.act)}</div>` },
+    { k: 'n', l: 'الزبائن', f: 'int' }, { k: 'ss', l: 'حصتهم من مشتريات المسجلين', f: 'share' },
+    { k: 'av', l: 'متوسط الزيارات', f: 'num1' }, { k: 'aa', l: 'متوسط الفاتورة', f: 'money' }, { k: 'ar', l: 'أيام منذ آخر زيارة', f: 'num1' },
+  ], rr, { limit: 10, name: 'member-segments', sortK: null, onRow: r => showMbSeg(r.seg) });
+  $('#mbSegCard').hidden = true;
+
+  const wk = await q(`SELECT strftime(date_trunc('week', d1), '%m-%d') w, COUNT(*) n FROM mbs WHERE d1 IS NOT NULL GROUP BY date_trunc('week', d1) ORDER BY date_trunc('week', d1)`);
+  if (wk.length) vbar('chMbNew', wk.map(r => 'أسبوع ' + r.w), [{ name: 'زبائن جدد', color: css('--s1'), data: wk.map(r => r.n) }], { fmt: F.int }); else emptyChart('chMbNew');
+  const vb = await q(`SELECT CASE WHEN v = 0 THEN '0' WHEN v <= 3 THEN CAST(v AS VARCHAR) WHEN v <= 5 THEN '4–5' WHEN v <= 9 THEN '6–9' ELSE '10+' END b, MIN(v) o, COUNT(*) n FROM mbs GROUP BY 1 ORDER BY o`);
+  vbar('chMbVisits', vb.map(r => r.b === '0' ? 'بدون' : r.b + (r.o === 1 ? ' زيارة' : ' زيارات')), [{ name: 'عدد الزبائن', color: css('--s2'), data: vb.map(r => r.n) }], { fmt: F.int });
+
+  new Table($('#tblMembers'), mbCols(), mbRows(await q(`SELECT ${MB_SEL} FROM mbs ORDER BY s DESC, name`)),
+    { limit: 20, search: true, name: 'registered-customers', onRow: r => openMember(r.no) });
+  if (!$('#mbProfile').hidden && S.mbOpen) await openMember(S.mbOpen, false);
+}
+async function showMbSeg(seg) {
+  const rows = mbRows(await q(`SELECT ${MB_SEL} FROM mbs WHERE seg = ${lit(seg)} ORDER BY s DESC, name`));
+  $('#mbSegTitle').textContent = `${MB_SEG[seg][0]} (${nf(rows.length)} زبون) — ${MB_SEG[seg][1]}`;
+  $('#mbSegCard').hidden = false;
+  new Table($('#tblMbSegList'), mbCols(), rows, { limit: 25, search: true, name: 'customers-' + seg, onRow: r => openMember(r.no) });
+  $('#mbSegCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('#mbQ').addEventListener('change', async e => {
+  const v = e.target.value.trim(); if (!v) { $('#tblMbFind').innerHTML = ''; return; }
+  if (MB_MAP.has(v)) { $('#tblMbFind').innerHTML = ''; return openMember(MB_MAP.get(v)); }
+  const dg = mbDigits(v), conds = [`name ILIKE ${lit('%' + v + '%')}`];
+  if (dg.length >= 3) conds.push(`regexp_replace(COALESCE(tel, ''), '\\D', '', 'g') LIKE ${lit('%' + dg + '%')}`, `no LIKE ${lit('%' + dg + '%')}`);
+  const rows = mbRows(await q(`SELECT ${MB_SEL} FROM mbs WHERE ${conds.join(' OR ')} ORDER BY s DESC LIMIT 200`));
+  $('#mbQInfo').textContent = rows.length ? (rows.length === 1 ? '' : `${nf(rows.length)} زبون مطابق — اضغط على أحدهم`) : 'لا يوجد زبون مسجل مطابق';
+  if (rows.length === 1) { $('#tblMbFind').innerHTML = ''; return openMember(rows[0].no); }
+  if (rows.length) new Table($('#tblMbFind'), mbCols(), rows, { limit: 10, name: 'customer-search', onRow: r => openMember(r.no) });
+  else $('#tblMbFind').innerHTML = '';
+});
+$('#mbpClose').addEventListener('click', () => { $('#mbProfile').hidden = true; S.mbOpen = null; });
+
+/** ملف زبون: كل فواتيره حتى نهاية الفترة، أقسامه مقارنةً بالمحل، أصنافه، وعاداته */
+async function openMember(no, scroll = true) {
+  busy('جارٍ التحليل…');
+  try {
+    const m = (await q(`SELECT ${MB_SEL} FROM mbs WHERE no = ${lit(no)}`))[0]; if (!m) return;
+    S.mbOpen = no;
+    const X = `cust = ${lit(no)} AND d <= DATE '${S.to}'`;
+    await q(`CREATE OR REPLACE TEMP TABLE mbi AS SELECT inv, MIN(ts) ts, MIN(d) d, COUNT(DISTINCT code) n, SUM(amount)::DOUBLE amt, ANY_VALUE(cashier) pos
+      FROM sv WHERE ${X} AND inv NOT LIKE 'R|%' GROUP BY inv`);
+    $('#mbpTitle').textContent = `${m.name || 'بدون اسم'} — ${m.tel || 'بدون تلفون'} — بطاقة ${m.no}`;
+    $('#mbpTiles').innerHTML = [
+      ['المشتريات', F.money(m.s), F.int(m.v) + ' زيارة · متوسط الفاتورة ' + F.money(m.avg)],
+      ['أول زيارة بالبطاقة', m.firsts || '—', 'آخر زيارة: ' + (m.last || '—') + (m.rec != null ? ` (قبل ${nf(m.rec)} يوم)` : '')],
+      ['يزور كل', m.gap != null ? F.num1(m.gap) + ' يوم' : '—', 'متوسط الأيام بين زياراته'],
+      ['النقاط', F.int(m.points), 'قيمتها ≈ ' + F.money((m.points || 0) * MB_POINT_VALUE) + (m.pvisits != null ? ' · زيارات حسب البرنامج: ' + nf(m.pvisits) : '')],
+      ['الشريحة', MB_SEG[m.seg][0], MB_SEG[m.seg][1]],
+    ].map(([l, v, s]) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+
+    const mo = await q(`SELECT strftime(d, '%Y-%m') mo, COUNT(*) n, SUM(amt)::DOUBLE s FROM mbi GROUP BY 1 ORDER BY 1`);
+    if (mo.length) vbar('chMbpMonth', mo.map(r => r.mo), [{ name: 'المشتريات', color: css('--s1'), data: mo.map(r => r.s) }],
+      { tipExtra: i => `<div style="color:${css('--text-2')}">${nf(mo[i].n)} زيارة</div>` }); else emptyChart('chMbpMonth', 'لا توجد فواتير على هذه البطاقة');
+    const dw = await q(`SELECT dayofweek(ts) w, COUNT(*) n FROM mbi GROUP BY 1`), dmap = new Map(dw.map(r => [r.w, r.n]));
+    const wOrder = [6, 0, 1, 2, 3, 4, 5];
+    if (dw.length) vbar('chMbpDow', wOrder.map(w => DOW_NAMES[w]), [{ name: 'زيارات', color: css('--s2'), data: wOrder.map(w => dmap.get(w) ?? 0) }], { fmt: F.int });
+    else emptyChart('chMbpDow', 'لا توجد فواتير على هذه البطاقة');
+    const hr = (await q(`SELECT hour(ts) h, COUNT(*) n FROM mbi GROUP BY 1 ORDER BY n DESC, h LIMIT 1`))[0];
+    const bd = [...dw].sort((a, b) => b.n - a.n)[0];
+    $('#mbpHabit').innerHTML = m.v ? `أكثر يوم يزور فيه: <b>${DOW_NAMES[bd.w]}</b> (${nf(bd.n)} من ${nf(m.v)} زيارة)، وأكثر وقت: <b>${pad2(hr.h)}:00–${pad2((hr.h + 1) % 24)}:00</b> (${nf(hr.n)} زيارة).` : 'لا توجد فواتير مسجلة على هذه البطاقة حتى نهاية الفترة.';
+
+    // الأقسام: حصته مقابل حصة القسم من مبيعات المحل منذ أول زيارة له؛ مع أكبر الأقسام التي لا يشتري منها
+    const cats = m.v ? await q(`WITH me AS (SELECT cat, SUM(amount)::DOUBLE s, COUNT(DISTINCT inv) ni FROM sv WHERE ${X} AND amount > 0 GROUP BY cat),
+        al AS (SELECT cat, SUM(amount)::DOUBLE s FROM sv WHERE d BETWEEN DATE '${m.firsts}' AND DATE '${S.to}' AND amount > 0 GROUP BY cat),
+        tm AS (SELECT SUM(s) t FROM me), ta AS (SELECT SUM(s) t FROM al)
+      SELECT al.cat, COALESCE(me.s, 0) s, COALESCE(me.ni, 0) ni, COALESCE(me.s, 0) / tm.t sh, al.s / ta.t ash, (COALESCE(me.s, 0) / tm.t) / (al.s / ta.t) idx
+      FROM al LEFT JOIN me USING (cat), tm, ta ORDER BY s DESC, ash DESC`) : [];
+    const bought = cats.filter(r => r.s > 0), missing = cats.filter(r => !(r.s > 0)).sort((a, b) => b.ash - a.ash).slice(0, 8);
+    new Table($('#tblMbpCat'), [
+      { k: 'cat', l: 'القسم', f: 'text' }, { k: 's', l: 'مشترياته', f: 'money' }, { k: 'ni', l: 'بكم فاتورة', f: 'int' },
+      { k: 'sh', l: 'من مشترياته', f: 'pct' }, { k: 'ash', l: 'من مبيعات المحل', f: 'pct' },
+      { k: 'idx', l: 'مقارنة بالزبائن', f: 'num2', html: x => `<span class="d ${x.idx >= 1.5 ? 'good' : x.idx < 0.5 ? 'bad' : 'flat'}">${x.s > 0 ? nf(x.idx, 2) : 'لا يشتري'}</span>` },
+    ], [...bought, ...missing], { limit: 15, name: 'customer-departments', sortK: null });
+    const items = await q(`SELECT ANY_VALUE(name) AS name, ANY_VALUE(cat) AS cat, COUNT(DISTINCT inv) ni, SUM(qty)::DOUBLE qty, SUM(amount)::DOUBLE s, strftime(MAX(d), '%Y-%m-%d') AS last
+      FROM sv WHERE ${X} AND amount > 0 GROUP BY code ORDER BY ni DESC, s DESC LIMIT 200`);
+    items.forEach(r => r.pv = m.v ? r.ni / m.v : null);
+    new Table($('#tblMbpItem'), [
+      { k: 'name', l: 'الصنف', f: 'text' }, { k: 'cat', l: 'القسم', f: 'text' }, { k: 'ni', l: 'بكم زيارة', f: 'int' }, { k: 'pv', l: 'من زياراته', f: 'pct' },
+      { k: 'qty', l: 'الكمية', f: 'qty' }, { k: 's', l: 'المبلغ', f: 'money' }, { k: 'last', l: 'آخر مرة', f: 'text' },
+    ], items, { limit: 15, search: true, name: 'customer-items', sortK: null });
+    const inv = await q(`SELECT inv, strftime(ts, '%Y-%m-%d %H:%M') t, dayofweek(ts) w, n, amt, pos FROM mbi ORDER BY ts DESC`);
+    inv.forEach(r => r.day = DOW_NAMES[r.w]);
+    new Table($('#tblMbpInv'), [
+      { k: 't', l: 'الوقت', f: 'text' }, { k: 'day', l: 'اليوم', f: 'text' }, { k: 'inv', l: 'الفاتورة', f: 'text' },
+      { k: 'n', l: 'أصناف', f: 'int' }, { k: 'amt', l: 'المبلغ', f: 'money' }, { k: 'pos', l: 'الكاش', f: 'text' },
+    ], inv, { limit: 15, name: 'customer-invoices', sortK: null });
+    $('#mbProfile').hidden = false;
+    if (scroll) $('#mbProfile').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } finally { busy(); }
 }
 
 /* ============ سلة المشتريات ============ */
@@ -4087,6 +4290,9 @@ async function onDataLoaded() {
   S.hasStock = !S.isDemo && (await q(`SELECT COUNT(*) n FROM stock`))[0].n > 0;
   $('#tabOrder').hidden = !S.hasStock;
   if (!S.hasStock && S.tab === 'order') S.tab = 'overview';
+  S.hasMembers = !S.isDemo && (await q(`SELECT COUNT(*) n FROM members`))[0].n > 0;
+  $('#tabMembers').hidden = !S.hasMembers;
+  if (!S.hasMembers && S.tab === 'members') S.tab = 'overview';
   applyTabPerms();
   S.seasonDirty = true;
   $('#catNotice').hidden = !S.flags.autoCat;
@@ -4344,7 +4550,7 @@ const SYNC_COLS = {
   returns: `{'ret': 'VARCHAR', 'ts': 'TIMESTAMP', 'code': 'VARCHAR', 'qty': 'DOUBLE', 'amount': 'DOUBLE', 'tax_pct': 'DOUBLE', 'cost': 'DOUBLE', 'store': 'INTEGER', 'pos': 'VARCHAR', 'user': 'INTEGER', 'orig_inv': 'BIGINT', 'line': 'INTEGER'}`,
 };
 SYNC_COLS.deleted = `{'trans': 'VARCHAR', 'ts': 'TIMESTAMP', 'added': 'VARCHAR', 'code': 'VARCHAR', 'qty': 'DOUBLE', 'price': 'DOUBLE', 'user': 'INTEGER', 'auth': 'INTEGER', 'source': 'INTEGER', 'cashno': 'VARCHAR', 'posno': 'INTEGER', 'pos': 'VARCHAR', 'store': 'INTEGER'}`;
-const SYNC_FILE = /^(sales|returns|deleted|offday)-\d{4}-\d{2}-\d{2}\.csv\.gz$|^(items|families|users|stock|suppliers|item_supp|purchases|purch_returns|withdraw_types|withdrawals|offers)\.csv\.gz$/;
+const SYNC_FILE = /^(sales|returns|deleted|offday)-\d{4}-\d{2}-\d{2}\.csv\.gz$|^(items|families|users|stock|suppliers|item_supp|purchases|purch_returns|withdraw_types|withdrawals|offers|members)\.csv\.gz$/;
 async function gunzip(file) { return new Uint8Array(await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); }
 async function syncDirHandle(interactive) {
   let h = null;
@@ -4636,7 +4842,7 @@ async function buildFromFiles(list, ch = null) {
       await IDB.set('posUsers', await q(`SELECT usr, name FROM pos_users`));
     }
     // الجداول المرجعية: يُستبدل الجدول الذي تغيّرت ملفاته فقط
-    const refs = { stock: [first('stock_c', 'stock'), /^stock$/], suppliers: ['suppliers'], item_supp: ['item_supp'], purchases: [first('purch_c', 'purch'), /^purchases$/], purch_returns: [first('purch_c', 'purch'), /^purch_returns$/], withdraw_types: ['waste', /^withdraw_types$/], withdrawals: ['waste', /^withdrawals$/], offers: ['offers'] };
+    const refs = { stock: [first('stock_c', 'stock'), /^stock$/], suppliers: ['suppliers'], item_supp: ['item_supp'], purchases: [first('purch_c', 'purch'), /^purchases$/], purch_returns: [first('purch_c', 'purch'), /^purch_returns$/], withdraw_types: ['waste', /^withdraw_types$/], withdrawals: ['waste', /^withdrawals$/], offers: ['offers'], members: ['members'] };
     for (const r of REF_TABLES) {
       const [ds, rx] = refs[r.t];
       if (ch && !ch.refs.has(ds)) continue;
