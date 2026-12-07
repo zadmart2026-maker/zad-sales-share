@@ -796,6 +796,12 @@ tbody tr.drill td:first-child::after{content:" ‹";color:var(--muted)}
     <label id="rpFromWrap" style="display:none;flex-direction:column;gap:4px">من تاريخ<input type="date" id="rpFrom"></label>
     <label style="display:flex;flex-direction:column;gap:4px"><span id="rpDateLbl">حتى تاريخ</span><input type="date" id="rpDate">
       <span class="hint" id="rpDateHint"></span></label>
+    <label id="rpCmpWrap" style="display:flex;flex-direction:column;gap:4px">المقارنة بـ
+      <select id="rpCmp">
+        <option value="prev">الفترة السابقة مباشرة</option>
+        <option value="month">نفس التواريخ من الشهر الماضي</option>
+        <option value="4w">نفس أيام الأسبوع قبل 4 أسابيع</option>
+      </select></label>
     <p class="hint" style="margin:0" id="rpHint"></p>
     <div class="dlg-actions"><button class="btn primary" value="ok">إنشاء التقرير</button><button class="btn" value="cancel">إلغاء</button></div>
   </form>
@@ -2927,7 +2933,17 @@ const RP = {
 const periodStartMonth = (t, mo) => t === 'month' ? mo : t === 'quarter' ? Math.floor((mo - 1) / 3) * 3 + 1 : t === 'half' ? (mo <= 6 ? 1 : 7) : 1;
 /** الفترة: اليومي والأسبوعي بالأيام؛ الباقي تقويمي من أول الفترة حتى التاريخ المختار.
  *  المقارنة: نفس الأيام من الفترة السابقة (إن كانت الفترة حتى آخر الشهر تُقابَل بآخر الشهر) */
+/** فترة المقارنة لليومي والأسبوعي والفترة المحددة: السابقة مباشرة (الافتراضي)، أو نفس التواريخ من الشهر الماضي، أو نفس أيام الأسبوع قبل 4 أسابيع */
+const RP_CMP = { month: 'نفس التواريخ من الشهر الماضي', '4w': 'نفس أيام الأسبوع قبل 4 أسابيع' };
+const rpCmpAllowed = t => t === 'day' || t === 'week' || t === 'custom';
 function rpRange() {
+  const r = rpBaseRange(), c = $('#rpCmp').value;
+  if (!rpCmpAllowed(r.t) || !RP_CMP[c]) return r;
+  const lastMonth = s => sameDayIn(s, shiftYM(s.slice(0, 7), -1));
+  return c === 'month' ? { ...r, pa: lastMonth(r.a), pb: lastMonth(r.b), cmpTxt: r.t === 'day' ? 'نفس التاريخ من الشهر الماضي' : RP_CMP.month }
+    : { ...r, pa: addDays(r.a, -28), pb: addDays(r.b, -28), cmpTxt: r.t === 'day' ? 'نفس اليوم قبل 4 أسابيع' : RP_CMP['4w'] };
+}
+function rpBaseRange() {
   const t = $('#rpType').value, b = $('#rpDate').value || S.maxDate;
   if (t === 'day') return { t, a: b, b, pa: addDays(b, -7), pb: addDays(b, -7) };
   if (t === 'week') return { t, a: addDays(b, -6), b, pa: addDays(b, -13), pb: addDays(b, -7) };
@@ -2968,8 +2984,9 @@ function rpHint() {
   $('#rpDateLbl').textContent = r.t === 'day' ? 'اليوم' : r.t === 'custom' ? 'إلى تاريخ' : 'حتى تاريخ';
   $('#rpFromWrap').style.display = r.t === 'custom' ? 'flex' : 'none';
   $('#rpDateHint').textContent = r.t === 'custom' ? 'تلقائياً تُعبّأ بالفترة المحددة في فلاتر البرنامج، ويمكنك تغييرها.' : RP[r.t].m ? 'الفترة تبدأ من أول ' + { month: 'الشهر', quarter: 'الربع', half: 'النصف', year: 'السنة' }[r.t] + ' الذي يقع فيه هذا التاريخ.' : '';
-  $('#rpHint').innerHTML = r.t === 'day' ? `اليوم: ${dn(r.b)}<br>مقارنة بـ: ${dn(r.pb)} (نفس اليوم من الأسبوع الماضي)`
-    : `الفترة: ${rpPeriodName(r)}${r.t === 'custom' ? '' : ` — من ${r.a} إلى ${r.b}`}<br>مقارنة بـ${RP[r.t].cmp}: ${r.pa} إلى ${r.pb}`;
+  $('#rpCmpWrap').style.display = rpCmpAllowed(r.t) ? 'flex' : 'none';
+  $('#rpHint').innerHTML = r.t === 'day' ? `اليوم: ${dn(r.b)}<br>مقارنة بـ: ${dn(r.pb)} (${r.cmpTxt || 'نفس اليوم من الأسبوع الماضي'})`
+    : `الفترة: ${rpPeriodName(r)}${r.t === 'custom' ? '' : ` — من ${r.a} إلى ${r.b}`}<br>مقارنة بـ${r.cmpTxt || RP[r.t].cmp}: ${r.pa} إلى ${r.pb}`;
   if (r.pa < S.minDate) $('#rpHint').innerHTML += `<br>⚠ البيانات تبدأ ${S.minDate}، فالمقارنة ${r.pb < S.minDate ? 'غير متوفرة' : 'جزئية'} لهذه الفترة.`;
   if (r.b === localToday()) $('#rpHint').innerHTML += '<br>⚠ اليوم لم ينتهِ بعد — الأرقام حتى آخر تحديث للبيانات.';
 }
@@ -2996,6 +3013,7 @@ $('#rpType').addEventListener('change', () => {
 });
 $('#rpDate').addEventListener('change', rpHint);
 $('#rpFrom').addEventListener('change', rpHint);
+$('#rpCmp').addEventListener('change', rpHint);
 $('#dlgReport').addEventListener('close', () => { if ($('#dlgReport').returnValue === 'ok') buildReport(); });
 $('#rpClose').onclick = () => { $('#reportWrap').hidden = true; };
 $('#rpPrint').onclick = () => window.print();
@@ -3077,7 +3095,7 @@ async function buildMgmtReport(r0) {
       COUNT(DISTINCT inv) FILTER (WHERE ${SALE} AND ${TB}) AS t_n, COUNT(cashier) AS hasc FROM sv WHERE ${W(x, y)}`))[0];
   const c = await kp(a, b), p0 = await kp(pa, pb);
   if (!c.n) { toast('لا توجد مبيعات في هذه الفترة.'); return; }
-  const hasP = p0.n > 0 && p0.days >= c.days * 0.7, p = hasP ? p0 : null, cmpTxt = RP[t].cmp;
+  const hasP = p0.n > 0 && p0.days >= c.days * 0.7, p = hasP ? p0 : null, cmpTxt = r0.cmpTxt || RP[t].cmp;
   const m = o => o && { net: o.s - o.r, n: o.n, avg: o.n ? o.s / o.n : null, r: o.r, rr: o.s ? o.r / o.s : null, daily: o.days ? (o.s - o.r) / o.days : null,
     on: o.os - o.orr, onN: o.on_n, onAvg: o.on_n ? o.os / o.on_n : null, onSh: o.s - o.r ? (o.os - o.orr) / (o.s - o.r) : null,
     tb: o.ts - o.trr, tbN: o.t_n, tbAvg: o.t_n ? o.ts / o.t_n : null, tbSh: o.s - o.r ? (o.ts - o.trr) / (o.s - o.r) : null };
@@ -3157,7 +3175,7 @@ async function buildReport() {
     const pct = (v, pv) => hasP && pv ? (v - pv) / Math.abs(pv) : null;
     const dl = (v, pv, inv = false) => { const d = pct(v, pv); if (d == null || !isFinite(d)) return ''; const good = inv ? d < 0 : d > 0;
       return `<span class="${Math.abs(d) < 0.0005 ? '' : good ? 'up' : 'dn'}">${d > 0 ? '▲' : d < 0 ? '▼' : '■'} ${nf(Math.abs(d) * 100, 1)}%</span>`; };
-    const cmpTxt = RP[t].cmp;
+    const cmpTxt = r0.cmpTxt || RP[t].cmp;
     const pv = (v, f) => hasP ? f(v) : 'لا توجد بيانات';
     // الممسوح عن الكاش (بدون أخطاء إدخال الكمية)
     const dk = async (x, y) => S.hasDel ? (await q(`SELECT COUNT(*) AS n, COALESCE(SUM(qty * price), 0)::DOUBLE AS v, COUNT(*) FILTER (WHERE auth IS NULL OR auth = usr) AS na
