@@ -791,7 +791,9 @@ tbody tr.drill td:first-child::after{content:" ‹";color:var(--muted)}
         <option value="quarter">ربع سنوي — مقارنة بالربع السابق</option>
         <option value="half">نصف سنوي — مقارنة بالنصف السابق</option>
         <option value="year">سنوي — مقارنة بالسنة السابقة</option>
+        <option value="custom">فترة محددة — من تاريخ إلى تاريخ</option>
       </select></label>
+    <label id="rpFromWrap" style="display:none;flex-direction:column;gap:4px">من تاريخ<input type="date" id="rpFrom"></label>
     <label style="display:flex;flex-direction:column;gap:4px"><span id="rpDateLbl">حتى تاريخ</span><input type="date" id="rpDate">
       <span class="hint" id="rpDateHint"></span></label>
     <p class="hint" style="margin:0" id="rpHint"></p>
@@ -2919,6 +2921,7 @@ const RP = {
   quarter: { name: 'التقرير الربع سنوي', cmp: 'الربع السابق', m: 3 },
   half: { name: 'التقرير النصف سنوي', cmp: 'النصف السابق', m: 6 },
   year: { name: 'التقرير السنوي', cmp: 'السنة السابقة', m: 12 },
+  custom: { name: 'التقرير لفترة محددة', cmp: 'الفترة السابقة (نفس عدد الأيام)' },
 };
 /** أول شهر في الفترة التقويمية التي يقع فيها التاريخ (الشهر، الربع، النصف، السنة) */
 const periodStartMonth = (t, mo) => t === 'month' ? mo : t === 'quarter' ? Math.floor((mo - 1) / 3) * 3 + 1 : t === 'half' ? (mo <= 6 ? 1 : 7) : 1;
@@ -2928,6 +2931,12 @@ function rpRange() {
   const t = $('#rpType').value, b = $('#rpDate').value || S.maxDate;
   if (t === 'day') return { t, a: b, b, pa: addDays(b, -7), pb: addDays(b, -7) };
   if (t === 'week') return { t, a: addDays(b, -6), b, pa: addDays(b, -13), pb: addDays(b, -7) };
+  // فترة محددة: من تاريخ إلى تاريخ، وتُقارن بنفس عدد الأيام قبلها مباشرة
+  if (t === 'custom') {
+    let a = $('#rpFrom').value || S.from || b, e = b; if (a > e) [a, e] = [e, a];
+    const n = diffDays(a, e) + 1;
+    return { t, a, b: e, n, pa: addDays(a, -n), pb: addDays(a, -1) };
+  }
   const m = RP[t].m, a = `${b.slice(0, 4)}-${pad2(periodStartMonth(t, +b.slice(5, 7)))}-01`;
   const pa = shiftYM(a.slice(0, 7), -m) + '-01', bYM = shiftYM(b.slice(0, 7), -m);
   const pb = b === monthEnd(b) ? monthEnd(bYM + '-01') : sameDayIn(b, bYM);
@@ -2935,6 +2944,7 @@ function rpRange() {
 }
 /** التاريخ الافتراضي: آخر يوم مكتمل، وللفترات التقويمية نهاية آخر فترة مكتملة (مثلاً الشهري = آخر يوم في الشهر الماضي) */
 function rpDefaultDate(t) {
+  if (t === 'custom') return minS(S.to || S.maxDate, S.maxDate);   // الفترة المحددة في الفلاتر
   const today = localToday(), lastFull = minS(S.maxDate >= today ? addDays(today, -1) : S.maxDate, S.maxDate);
   if (!RP[t].m || t === 'year') return lastFull;
   const mo = +lastFull.slice(5, 7), start = `${lastFull.slice(0, 4)}-${pad2(periodStartMonth(t, mo))}-01`;
@@ -2947,6 +2957,7 @@ function rpPeriodName(r) {
   const y = r.b.slice(0, 4), toDate = r.b !== monthEnd(r.b) ? ` (حتى ${r.b})` : '';
   if (r.t === 'day') return `${DAY_AR[D(r.b).getUTCDay()]} ${r.b}`;
   if (r.t === 'week') return `${r.a} إلى ${r.b}`;
+  if (r.t === 'custom') return r.n === 1 ? `${DAY_AR[D(r.b).getUTCDay()]} ${r.b}` : `من ${r.a} إلى ${r.b} (${nf(r.n)} يوم)`;
   if (r.t === 'month') return ymName(r.b.slice(0, 7)) + toDate;
   if (r.t === 'quarter') return `الربع ${['الأول', 'الثاني', 'الثالث', 'الرابع'][Math.floor((+r.a.slice(5, 7) - 1) / 3)]} ${y} (${AR_MONTHS[+r.a.slice(5, 7) - 1]} – ${AR_MONTHS[+r.a.slice(5, 7) + 1]})${toDate}`;
   if (r.t === 'half') return `النصف ${+r.a.slice(5, 7) === 1 ? 'الأول' : 'الثاني'} ${y}${toDate}`;
@@ -2954,17 +2965,19 @@ function rpPeriodName(r) {
 }
 function rpHint() {
   const r = rpRange(), dn = s => `${DAY_AR[D(s).getUTCDay()]} ${s}`;
-  $('#rpDateLbl').textContent = r.t === 'day' ? 'اليوم' : 'حتى تاريخ';
-  $('#rpDateHint').textContent = RP[r.t].m ? 'الفترة تبدأ من أول ' + { month: 'الشهر', quarter: 'الربع', half: 'النصف', year: 'السنة' }[r.t] + ' الذي يقع فيه هذا التاريخ.' : '';
+  $('#rpDateLbl').textContent = r.t === 'day' ? 'اليوم' : r.t === 'custom' ? 'إلى تاريخ' : 'حتى تاريخ';
+  $('#rpFromWrap').style.display = r.t === 'custom' ? 'flex' : 'none';
+  $('#rpDateHint').textContent = r.t === 'custom' ? 'تلقائياً تُعبّأ بالفترة المحددة في فلاتر البرنامج، ويمكنك تغييرها.' : RP[r.t].m ? 'الفترة تبدأ من أول ' + { month: 'الشهر', quarter: 'الربع', half: 'النصف', year: 'السنة' }[r.t] + ' الذي يقع فيه هذا التاريخ.' : '';
   $('#rpHint').innerHTML = r.t === 'day' ? `اليوم: ${dn(r.b)}<br>مقارنة بـ: ${dn(r.pb)} (نفس اليوم من الأسبوع الماضي)`
-    : `الفترة: ${rpPeriodName(r)} — من ${r.a} إلى ${r.b}<br>مقارنة بـ${RP[r.t].cmp}: ${r.pa} إلى ${r.pb}`;
+    : `الفترة: ${rpPeriodName(r)}${r.t === 'custom' ? '' : ` — من ${r.a} إلى ${r.b}`}<br>مقارنة بـ${RP[r.t].cmp}: ${r.pa} إلى ${r.pb}`;
   if (r.pa < S.minDate) $('#rpHint').innerHTML += `<br>⚠ البيانات تبدأ ${S.minDate}، فالمقارنة ${r.pb < S.minDate ? 'غير متوفرة' : 'جزئية'} لهذه الفترة.`;
   if (r.b === localToday()) $('#rpHint').innerHTML += '<br>⚠ اليوم لم ينتهِ بعد — الأرقام حتى آخر تحديث للبيانات.';
 }
 const DAY_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 $('#btnReport').onclick = () => {
   // افتراضياً آخر يوم مكتمل: إن كان آخر يوم في البيانات هو اليوم، فالتقرير اليومي ليوم أمس
-  $('#rpDate').min = S.minDate; $('#rpDate').max = S.maxDate; $('#rpDate').value = maxS(rpDefaultDate($('#rpType').value), S.minDate);
+  $('#rpDate').min = $('#rpFrom').min = S.minDate; $('#rpDate').max = $('#rpFrom').max = S.maxDate; $('#rpDate').value = maxS(rpDefaultDate($('#rpType').value), S.minDate);
+  $('#rpFrom').value = maxS(minS(S.from || S.minDate, $('#rpDate').value), S.minDate);
   // يظهر من أنواع التقرير المسموح للمستخدم فقط (صلاحيات التقارير)
   for (const o of $('#rpStyle').options) o.disabled = o.hidden = !rpAllowed(o.value);
   if (!rpAllowed($('#rpStyle').value)) { const ok = [...$('#rpStyle').options].find(o => !o.disabled); if (!ok) return; $('#rpStyle').value = ok.value; }
@@ -2973,11 +2986,16 @@ $('#btnReport').onclick = () => {
 // تقرير الإدارة: نفس النافذة مضبوطة على «للإدارة»، وأسبوعي إن كان النوع المختار يومياً
 $('#btnMgmt').onclick = () => {
   $('#rpStyle').value = 'mgmt';
-  if (!['week', 'month', 'quarter', 'half', 'year'].includes($('#rpType').value)) $('#rpType').value = 'week';
+  if (!['week', 'month', 'quarter', 'half', 'year', 'custom'].includes($('#rpType').value)) $('#rpType').value = 'week';
   $('#btnReport').onclick();
 };
-$('#rpType').addEventListener('change', () => { $('#rpDate').value = maxS(rpDefaultDate($('#rpType').value), S.minDate); rpHint(); });
+$('#rpType').addEventListener('change', () => {
+  $('#rpDate').value = maxS(rpDefaultDate($('#rpType').value), S.minDate);
+  if ($('#rpType').value === 'custom') $('#rpFrom').value = maxS(minS(S.from || S.minDate, $('#rpDate').value), S.minDate);
+  rpHint();
+});
 $('#rpDate').addEventListener('change', rpHint);
+$('#rpFrom').addEventListener('change', rpHint);
 $('#dlgReport').addEventListener('close', () => { if ($('#dlgReport').returnValue === 'ok') buildReport(); });
 $('#rpClose').onclick = () => { $('#reportWrap').hidden = true; };
 $('#rpPrint').onclick = () => window.print();
@@ -3021,6 +3039,10 @@ function rpBars(labels, cur, prev) {
 function mgTrendWindows(r) {
   const { t, a, b } = r, out = [];
   if (t === 'day') for (let k = 13; k >= 0; k--) { const x = addDays(b, -k); out.push({ a: x, b: x, l: `${+x.slice(8)}/${+x.slice(5, 7)}` }); }
+  else if (t === 'custom') for (let k = 5; k >= 0; k--) {   // آخر 6 فترات بنفس الطول
+    const y = addDays(b, -r.n * k), x = addDays(y, -(r.n - 1)), dm = s => `${+s.slice(8)}/${+s.slice(5, 7)}`;
+    out.push({ a: x, b: y, l: r.n === 1 ? dm(x) : `${dm(x)}–${dm(y)}` });
+  }
   else if (t === 'week') for (let k = 7; k >= 0; k--) { const y = addDays(b, -7 * k), x = addDays(y, -6); out.push({ a: x, b: y, l: `${+x.slice(8)}/${+x.slice(5, 7)}–${+y.slice(8)}/${+y.slice(5, 7)}` }); }
   else {
     const m = RP[t].m, n = { month: 6, quarter: 4, half: 4, year: 3 }[t];
@@ -3078,9 +3100,9 @@ async function buildMgmtReport(r0) {
   const wins = mgTrendWindows(r0);
   for (const w of wins) w.k = m(await kp(w.a, w.b));
   const valid = wins.filter(w => w.k.n), prevW = valid.slice(0, -1), avgPrev = prevW.length ? prevW.reduce((s, w) => s + w.k.daily, 0) / prevW.length : null;
-  const unit = { day: 'يوم', week: 'أسبوع', month: 'شهر', quarter: 'ربع', half: 'نصف سنة', year: 'سنة' }[t];
-  const units = { day: 'أيام', week: 'أسابيع', month: 'أشهر', quarter: 'أرباع', half: 'أنصاف', year: 'سنوات' }[t];
-  const lastN = k => k === 1 ? `آخر ${unit}` : k === 2 ? `آخر ${{ day: 'يومين', week: 'أسبوعين', month: 'شهرين', quarter: 'ربعين', half: 'نصفين', year: 'سنتين' }[t]}` : k <= 10 ? `آخر ${nf(k)} ${units}` : `آخر ${nf(k)} ${unit}`;
+  const unit = { day: 'يوم', week: 'أسبوع', month: 'شهر', quarter: 'ربع', half: 'نصف سنة', year: 'سنة', custom: 'فترة' }[t];
+  const units = { day: 'أيام', week: 'أسابيع', month: 'أشهر', quarter: 'أرباع', half: 'أنصاف', year: 'سنوات', custom: 'فترات' }[t];
+  const lastN = k => k === 1 ? `آخر ${unit}` : k === 2 ? `آخر ${{ day: 'يومين', week: 'أسبوعين', month: 'شهرين', quarter: 'ربعين', half: 'نصفين', year: 'سنتين', custom: 'فترتين' }[t]}` : k <= 10 ? `آخر ${nf(k)} ${units}` : `آخر ${nf(k)} ${unit}`;
   // ملاحظات للإدارة
   const notes = [];
   if (hasP) {
@@ -3097,7 +3119,7 @@ async function buildMgmtReport(r0) {
   const tbl = (head, body) => `<table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
   const trRows = valid.map((w, i) => `<tr${i === valid.length - 1 ? ' style="font-weight:700"' : ''}><td>${esc(w.l)}</td><td class="n">${F.money(w.k.net)}</td><td class="n">${F.int(w.k.n)}</td><td class="n">${F.money(w.k.avg)}</td><td class="n">${F.money(w.k.r)}</td><td class="n">${F.money(w.k.daily)}</td>${hasOn ? `<td class="n">${F.money(w.k.on)}</td><td class="n">${F.money(w.k.tb)}</td>` : ''}</tr>`).join('');
   $('#rpPage').innerHTML = `
-    <div class="rh"><div><h1>زاد مارت — ${title}</h1><div class="sub">${esc(S.branch || 'فرع دير غبار')} · ${period}${t === 'week' || t === 'day' ? '' : ` (${a} إلى ${b})`} · ${hasP ? `مقارنة بـ${cmpTxt} (${pa} إلى ${pb})` : 'بدون مقارنة'}</div></div>
+    <div class="rh"><div><h1>زاد مارت — ${title}</h1><div class="sub">${esc(S.branch || 'فرع دير غبار')} · ${period}${t === 'week' || t === 'day' || t === 'custom' ? '' : ` (${a} إلى ${b})`} · ${hasP ? `مقارنة بـ${cmpTxt} (${pa} إلى ${pb})` : 'بدون مقارنة'}</div></div>
       <div class="sub" style="text-align:left">المبالغ ${TAX_LBL()}<br>بعد خصم المردودات</div></div>
     <div class="rk" style="grid-template-columns:repeat(3,1fr)">${kpis.map(([l, v, s]) => `<div><div class="l">${l}</div><div class="v">${v}</div><div class="p">${s}</div></div>`).join('')}</div>
     <h2>الخلاصة</h2><ul style="margin:0;padding-inline-start:18px">${notes.map(n => `<li>${n}</li>`).join('')}</ul>
@@ -3121,7 +3143,7 @@ async function buildReport() {
   busy('جارٍ إعداد التقرير…');
   try {
     if ($('#rpStyle').value === 'mgmt') { await buildMgmtReport(rpRange()); return; }
-    const r0 = rpRange(), { t, a, b, pa, pb } = r0, long = !!RP[t].m, multi = t !== 'day';
+    const r0 = rpRange(), { t, a, b, pa, pb } = r0, nd = diffDays(a, b) + 1, long = !!RP[t].m || nd > 62, multi = nd > 1;
     const W = (x, y) => `d BETWEEN DATE '${x}' AND DATE '${y}'`, SALE = `inv NOT LIKE 'R|%'`;
     const kp = async (x, y) => (await q(`SELECT COALESCE(SUM(amount) FILTER (WHERE ${SALE}), 0)::DOUBLE AS s, COALESCE(-SUM(amount) FILTER (WHERE inv LIKE 'R|%'), 0)::DOUBLE AS r,
         COUNT(DISTINCT inv) FILTER (WHERE ${SALE}) AS n, COUNT(DISTINCT d) AS days,
@@ -3158,10 +3180,13 @@ async function buildReport() {
     // الرسم: حسب الساعة (يومي)، حسب اليوم (أسبوعي وشهري)، حسب الشهر (ربع ونصف وسنة)؛ فترة المقارنة مصفوفة باليوم/الشهر المقابل
     let chart, chartBy;
     const byDay = async (x, y) => new Map((await q(`SELECT strftime(d, '%Y-%m-%d') AS k, SUM(amount)::DOUBLE AS v FROM sv WHERE ${W(x, y)} AND ${SALE} GROUP BY 1`)).map(r => [r.k, r.v]));
-    if (t === 'week' || t === 'month') {
+    if (t === 'week' || t === 'month' || (t === 'custom' && multi && !long)) {
       const r1 = await byDay(a, b), r2 = hasP ? await byDay(pa, pb) : new Map();
       const n = diffDays(a, b) + 1, days = [...Array(n)].map((_, i) => addDays(a, i));
-      chart = rpBars(days.map(x => t === 'week' ? DAY_AR[D(x).getUTCDay()] : String(+x.slice(8))), days.map(x => r1.get(x) || 0), days.map((_, i) => r2.get(addDays(pa, i)) || 0));
+      // فترة محددة: أسماء الأيام لأسبوع أو أقل، وإلا رقم اليوم (مع الشهر عند أول يوم وبداية كل شهر)
+      const dayLbl = x => t === 'week' || (t === 'custom' && n <= 7) ? DAY_AR[D(x).getUTCDay()]
+        : t === 'custom' && (x === a || x.slice(8) === '01') ? `${+x.slice(8)}/${+x.slice(5, 7)}` : String(+x.slice(8));
+      chart = rpBars(days.map(dayLbl), days.map(x => r1.get(x) || 0), days.map((_, i) => r2.get(addDays(pa, i)) || 0));
       chartBy = 'حسب اليوم';
     } else if (long) {
       const byMonth = async (x, y) => new Map((await q(`SELECT strftime(d, '%Y-%m') AS k, SUM(amount)::DOUBLE AS v FROM sv WHERE ${W(x, y)} AND ${SALE} GROUP BY 1`)).map(r => [r.k, r.v]));
@@ -3198,6 +3223,8 @@ async function buildReport() {
       WHERE s.active = 1 AND s.nonqty = 0 AND s.d28 >= 8 AND s.qty > 0 AND s.qty < 3 * s.q28 / 28.0 ORDER BY s.q28 / 28.0 * s.wacost DESC`) : [];
     // الأصناف المبيعة بخسارة: آخر 7 أيام للتقرير اليومي، وكامل الفترة لغيره
     const lossFrom = t === 'day' ? addDays(b, -6) : a, lossTxt = t === 'day' ? 'آخر 7 أيام' : t === 'week' ? 'هذا الأسبوع' : 'الفترة';
+    // فترة محددة: الحد الأدنى لفواتير الكاشير حسب طول الفترة
+    const minInvT = t === 'custom' ? (nd <= 1 ? 'day' : nd <= 7 ? 'week' : nd <= 31 ? 'month' : 'long') : t;
     const loss = S.flags.cost ? await q(`SELECT ANY_VALUE(name) AS name, SUM(${NETAMT()} - line_cost)::DOUBLE AS p FROM sv
       WHERE ${W(lossFrom, b)} AND ${SALE} AND line_cost IS NOT NULL AND amount > 0 GROUP BY code HAVING SUM(${NETAMT()}) >= 1 AND SUM(${NETAMT()} - line_cost) < 0 ORDER BY p`) : [];
     // كاشيرية نسبة المسح عندهم أعلى بـ1.5 مرة من الوسيط بين زملائهم
@@ -3208,7 +3235,7 @@ async function buildReport() {
             WHERE CAST(ts - INTERVAL ${S.cutoff} HOUR AS DATE) BETWEEN DATE '${a}' AND DATE '${b}' AND NOT ${DEL_BAD} GROUP BY 1)
         SELECT ${userName('g.usr')} AS name, g.n, i.invs, g.n * 100.0 / i.invs AS per, g.onl FROM g JOIN i USING (usr)`);
       // حد أدنى لفواتير الكاشير حتى تكون نسبته ذات معنى، حسب طول الفترة
-      const minInv = { day: 25, week: 150, month: 500 }[t] || 1500, base = us.filter(u => u.invs >= minInv && u.onl < 0.5).map(u => u.per).sort((x, y) => x - y);
+      const minInv = { day: 25, week: 150, month: 500 }[minInvT] || 1500, base = us.filter(u => u.invs >= minInv && u.onl < 0.5).map(u => u.per).sort((x, y) => x - y);
       const med = base.length ? base[Math.floor(base.length / 2)] : null;
       flagged = med ? us.filter(u => u.invs >= minInv && u.onl < 0.5 && u.per > med * 1.5).sort((x, y) => y.per - x.per) : [];
       flagged.med = med;
@@ -3224,7 +3251,7 @@ async function buildReport() {
     if (flagged.length) notes.push(`مسح عن الكاش أعلى من المعتاد عند: ${flagged.map(u => esc(u.name)).join('، ')}.`);
     if (!hasP) notes.unshift(`لا توجد بيانات كافية لـ${cmpTxt} (البيانات تبدأ ${S.minDate})، فالتقرير بدون مقارنة.`);
     // أفضل وأضعف شهر في التقارير الطويلة
-    if (long && t !== 'month') {
+    if (long && t !== 'month' && a.slice(0, 7) !== b.slice(0, 7)) {
       const ms = await q(`SELECT strftime(d, '%Y-%m') AS m, SUM(amount)::DOUBLE / COUNT(DISTINCT d) AS avg FROM sv WHERE ${W(a, b)} AND ${SALE} GROUP BY 1 HAVING COUNT(DISTINCT d) >= 7 ORDER BY avg DESC`);
       if (ms.length > 1) notes.push(`أقوى شهر بمتوسط البيع اليومي: ${ymName(ms[0].m)} (${F.money(ms[0].avg)}/يوم)، وأضعفه: ${ymName(ms.at(-1).m)} (${F.money(ms.at(-1).avg)}/يوم).`);
     }
