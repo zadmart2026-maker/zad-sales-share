@@ -458,6 +458,15 @@ tbody tr.drill td:first-child::after{content:" ‹";color:var(--muted)}
       </div>
       <div id="loyaltyBlock" class="panel">
         <div class="tiles" id="loyTiles"></div>
+        <div class="card" id="loyTrackCard" hidden><div class="card-h"><h3>متابعة أثر البطاقة الذهبية (النقاط)</h3>
+            <div class="seg" id="loySeg"><button data-v="day" class="on">يومي</button><button data-v="week">أسبوعي</button><button data-v="month">شهري</button></div></div>
+          <p class="hint" id="loyTrackNote" style="margin-bottom:8px"></p>
+          <div class="chart" id="chLoyTrack" style="height:250px"></div>
+          <div id="tblLoyTrack"></div>
+          <p class="hint" style="margin-top:8px"><b>فاتورة العائد</b> = متوسط فاتورة العضو في زياراته بعد أول يوم استعمل فيه البطاقة — هذا المقياس الأدق لأثر البطاقة على السلة، لأن الكاشير يسجّل الزبون غالباً على فاتورة كبيرة. <b>عائدون</b> = أعضاء زاروا في الفترة وكانوا استعملوا البطاقة قبلها. لكل المحل وبغض النظر عن فلاتر الصفحة.</p></div>
+        <div class="card" id="loyCashCard" hidden><h3>تسجيل البطاقة حسب الكاشير — الفترة المحددة</h3>
+          <p class="hint" style="margin-bottom:8px">كم فاتورة دخل فيها الكاشير رقم البطاقة. الفواتير الكبيرة (20 فأكثر) أهم فرصة: زبونها غالباً زبون دائم.</p>
+          <div id="tblLoyCash"></div></div>
         <div class="grid2">
           <div class="card"><h3>شرائح الزبائن حسب الحداثة والتكرار والقيمة (RFM)</h3><div class="chart" id="chRFM" style="height:260px"></div><div id="tblRFM"></div></div>
           <div class="card"><h3>أفضل الزبائن</h3><div id="tblTopCust"></div></div>
@@ -2250,7 +2259,86 @@ async function renderCustomers() {
     { k: 'cust', l: 'رقم الزبون', f: 'text' }, { k: 'v', l: 'الزيارات', f: 'int' }, { k: 's', l: 'المشتريات', f: 'money' },
     { k: 'a', l: 'متوسط الفاتورة', f: 'money' }, { k: 'last', l: 'آخر زيارة', f: 'text' },
   ], tcust, { limit: 12, search: true, name: 'top-customers' });
+  await renderLoyTrack();
 }
+
+/* ============ متابعة أثر البطاقة الذهبية (النقاط) ============ */
+// العضو = فاتورة عليها رقم بطاقة نقاط (10000001…19999999). الأرقام لكل المحل بغض النظر عن فلاتر الصفحة.
+const LOY_MEM = `regexp_full_match(COALESCE(cust, ''), '1[0-9]{7}')`;
+/** تاريخ بدء البرنامج: أول يوم فيه 5 فواتير بطاقة أو أكثر (يتجاهل فواتير التجربة) */
+async function loyStart() {
+  return (await q(`SELECT strftime(MIN(d), '%Y-%m-%d') s FROM (SELECT d FROM sv WHERE ${LOY_MEM} AND inv NOT LIKE 'R|%' GROUP BY d HAVING COUNT(DISTINCT inv) >= 5)`))[0]?.s || null;
+}
+/** مؤشرات البطاقة من a إلى b مجمّعة حسب bk (تعبير تاريخ لبداية كل فترة؛ ثابت = فترة واحدة).
+ *  أول زيارة للعضو (d1) تُحسب من كل تاريخه، فالعائد = عضو استعمل البطاقة قبل بداية الفترة */
+async function loyStats(a, b, bk) {
+  return q(`WITH i AS (SELECT inv, MIN(d) d, SUM(amount)::DOUBLE amt, ANY_VALUE(cust) cust FROM sv WHERE inv NOT LIKE 'R|%' AND d <= DATE '${b}' GROUP BY inv),
+    f AS (SELECT cust, MIN(d) d1 FROM i WHERE ${LOY_MEM} GROUP BY cust),
+    x AS (SELECT i.*, ${bk} AS bk, f.d1, f.d1 IS NOT NULL AS mem FROM i LEFT JOIN f ON f.cust = i.cust WHERE i.d >= DATE '${a}')
+    SELECT strftime(bk, '%Y-%m-%d') k, COUNT(DISTINCT d) ndy, COUNT(*) n, SUM(amt)::DOUBLE s,
+      COUNT(*) FILTER (WHERE mem) nm, COALESCE(SUM(amt) FILTER (WHERE mem), 0)::DOUBLE sm,
+      AVG(amt) FILTER (WHERE mem)::DOUBLE am, AVG(amt) FILTER (WHERE mem AND d > d1)::DOUBLE ar, AVG(amt) FILTER (WHERE NOT mem)::DOUBLE an,
+      COUNT(DISTINCT cust) FILTER (WHERE mem) act, COUNT(DISTINCT cust) FILTER (WHERE mem AND d1 >= bk) nw, COUNT(DISTINCT cust) FILTER (WHERE mem AND d1 < bk) ret,
+      COUNT(DISTINCT cust || '|' || CAST(d AS VARCHAR)) FILTER (WHERE mem) vis,
+      (SELECT COUNT(*) FROM f WHERE d1 < DATE '${a}') pre
+    FROM x GROUP BY bk ORDER BY bk`);
+}
+/** تسجيل البطاقة حسب الكاشير (المستخدم) لفترة */
+async function loyCashiers(where) {
+  return q(`WITH i AS (SELECT inv, ANY_VALUE(usr) usr, ANY_VALUE(cust) cust, SUM(amount)::DOUBLE amt FROM ${where} AND inv NOT LIKE 'R|%' GROUP BY inv)
+    SELECT ${userName('i.usr')} AS name, COUNT(*) n, COUNT(*) FILTER (WHERE ${LOY_MEM}) nm, COUNT(*) FILTER (WHERE amt >= 20) nb, COUNT(*) FILTER (WHERE amt >= 20 AND ${LOY_MEM}) nbm
+    FROM i WHERE i.usr IS NOT NULL GROUP BY i.usr ORDER BY n DESC`);
+}
+async function renderLoyTrack() {
+  const st = await loyStart();
+  $('#loyTrackCard').hidden = $('#loyCashCard').hidden = !st;
+  if (!st) return;
+  const g = S.loyG || 'day', end = S.maxDate;
+  const a = g === 'day' ? addDays(st, -28) : g === 'week' ? addDays(st, -56) : shiftYM(st.slice(0, 7), -3) + '-01';
+  const rows = await loyStats(a, end, g === 'day' ? 'd' : `CAST(date_trunc('${g}', d) AS DATE)`);
+  let cum = rows[0]?.pre || 0;
+  const dm = s => `${+s.slice(8)}/${+s.slice(5, 7)}`;
+  rows.forEach(r => {
+    cum += r.nw; r.cum = cum;
+    r.l = g === 'day' ? `${DAY_AR[D(r.k).getUTCDay()]} ${dm(r.k)}` : g === 'week' ? 'أسبوع ' + dm(r.k) : ymName(r.k.slice(0, 7));
+    r.sd = r.s / r.ndy; r.nd = r.n / r.ndy; r.avg = r.s / r.n; r.pi = r.nm / r.n; r.ps = r.sm / r.s; r.vpa = r.act ? r.vis / r.act : null;
+  });
+  // قبل البرنامج مقابل بعده (نفس عدد الأيام بحد أقصى 28)
+  const nAfter = Math.min(28, diffDays(st, end) + 1);
+  const k0 = (await loyStats(addDays(st, -28), addDays(st, -1), `DATE '${st}'`))[0], k1 = (await loyStats(st, end, `DATE '${st}'`))[0];
+  const ch = (x, y) => x != null && y ? `${x >= y ? '+' : ''}${nf((x / y - 1) * 100, 1)}%` : '—';
+  if (k0 && k1) $('#loyTrackNote').innerHTML = `بدأ البرنامج فعلياً ${st} (${nf(diffDays(st, end) + 1)} يوم). المحل كاملاً — 28 يوماً قبله مقابل منذ بدئه: المبيعات اليومية ${F.money(k0.s / k0.ndy)} ← ${F.money(k1.s / k1.ndy)} (${ch(k1.s / k1.ndy, k0.s / k0.ndy)})، الفواتير اليومية ${F.int(k0.n / k0.ndy)} ← ${F.int(k1.n / k1.ndy)} (${ch(k1.n / k1.ndy, k0.n / k0.ndy)})، متوسط الفاتورة ${F.money(k0.s / k0.n)} ← ${F.money(k1.s / k1.n)} (${ch(k1.s / k1.n, k0.s / k0.n)}). التغير يشمل عوامل أخرى (الرواتب، الموسم، العروض)${nAfter < 28 ? '، والفترة بعد البدء ما زالت قصيرة' : ''}.`;
+  const shown = rows.filter(r => r.k >= (g === 'day' ? addDays(st, -14) : a));
+  mount('chLoyTrack', {
+    grid: { left: 10, right: 10, top: 34, bottom: 6, containLabel: true },
+    legend: { top: 0, textStyle: { color: css('--text-2'), fontFamily: FONT } },
+    tooltip: { ...baseOpt().tooltip, trigger: 'axis', formatter: ps => `<div style="font-weight:600;margin-bottom:4px">${esc(ps[0].name)}</div>` + ps.map(p => `<div>${key(p.color)}<b>${p.seriesIndex === 0 ? F.pct(p.value) : F.money(p.value)}</b> <span style="color:${css('--text-2')}">${esc(p.seriesName)}</span></div>`).join('') },
+    xAxis: axis({ type: 'category', data: shown.map(r => r.l), axisLabel: { ...axis().axisLabel, hideOverlap: true } }),
+    yAxis: [axis({ type: 'value', position: 'right', axisLabel: { ...axis().axisLabel, formatter: v => nf(v * 100, 0) + '%' } }),
+      axis({ type: 'value', position: 'left', splitLine: { show: false }, axisLabel: { ...axis().axisLabel, formatter: abbr } })],
+    series: [
+      { type: 'bar', name: 'فواتير البطاقة %', data: shown.map(r => r.pi), barMaxWidth: 22, itemStyle: { color: css('--bar'), borderRadius: [4, 4, 0, 0] } },
+      { type: 'line', name: 'فاتورة العضو العائد', yAxisIndex: 1, data: shown.map(r => r.ar), connectNulls: true, symbolSize: 6, lineStyle: { width: 2, color: css('--s1') }, itemStyle: { color: css('--s1') } },
+      { type: 'line', name: 'فاتورة غير العضو', yAxisIndex: 1, data: shown.map(r => r.an), symbolSize: 5, lineStyle: { width: 1.5, color: css('--prev') }, itemStyle: { color: css('--prev') } },
+      { type: 'line', name: 'متوسط فاتورة المحل', yAxisIndex: 1, data: shown.map(r => r.avg), symbolSize: 5, lineStyle: { width: 1.5, type: 'dashed', color: css('--s2') }, itemStyle: { color: css('--s2') } },
+    ],
+  });
+  new Table($('#tblLoyTrack'), [
+    { k: 'l', l: 'الفترة', f: 'text' }, { k: 'sd', l: 'المبيعات/يوم', f: 'money' }, { k: 'nd', l: 'الفواتير/يوم', f: 'int' }, { k: 'avg', l: 'متوسط الفاتورة', f: 'money' },
+    { k: 'pi', l: 'فواتير البطاقة', f: 'pct' }, { k: 'ps', l: 'مبيعات البطاقة', f: 'pct' },
+    { k: 'am', l: 'فاتورة العضو', f: 'money' }, { k: 'ar', l: 'فاتورة العائد', f: 'money' }, { k: 'an', l: 'فاتورة غير العضو', f: 'money' },
+    { k: 'act', l: 'أعضاء زاروا', f: 'int' }, { k: 'nw', l: 'جدد', f: 'int' }, { k: 'ret', l: 'عائدون', f: 'int' }, { k: 'vpa', l: 'أيام زيارة/عضو', f: 'num1' }, { k: 'cum', l: 'مجموع الأعضاء', f: 'int' },
+  ], [...rows].reverse(), { limit: g === 'day' ? 14 : 12, name: 'gold-card-' + g, sortK: null });
+
+  const cs = (await loyCashiers(`cur WHERE TRUE`)).filter(r => r.n >= 20);
+  cs.forEach(r => { r.p = r.nm / r.n; r.pb = r.nb ? r.nbm / r.nb : null; });
+  $('#loyCashCard').hidden = !cs.some(r => r.nm > 0);
+  new Table($('#tblLoyCash'), [
+    { k: 'name', l: 'الكاشير', f: 'text' }, { k: 'n', l: 'الفواتير', f: 'int' }, { k: 'nm', l: 'عليها بطاقة', f: 'int' }, { k: 'p', l: 'النسبة', f: 'pct' },
+    { k: 'nb', l: 'فواتير 20+', f: 'int' }, { k: 'pb', l: 'منها عليها بطاقة', f: 'pct' },
+  ], cs, { limit: 20, name: 'card-by-cashier', sortK: null });
+}
+segHandler('#loySeg', 'loyG', () => renderLoyTrack());
 
 /* ============ الزبائن المسجلين (بطاقة النقاط) ============ */
 // الشرائح تُحسب لكل تاريخ الزبون حتى نهاية الفترة المحددة (الترتيب في CASE مهم: الجديد قبل الوفي)
@@ -3135,6 +3223,33 @@ async function buildMgmtReport(r0) {
   if (hasOn && C.tbSh != null && C.tbN) notes.push(chNote('طلبات', C.tb, C.tbSh, C.tbN, C.tbAvg, P?.tb));
   const title = 'تقرير الإدارة — ' + RP[t].name.replace('التقرير ', ''), period = rpPeriodName(r0);
   const tbl = (head, body) => `<table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
+  // البطاقة الذهبية (النقاط): تظهر إن كان في الفترة فواتير عليها بطاقة
+  let loyHtml = '';
+  const L1 = (await loyStats(a, b, `DATE '${a}'`))[0];
+  if (L1 && L1.nm > 0) {
+    const L0 = hasP ? (await loyStats(pa, pb, `DATE '${pa}'`))[0] : null, hasL0 = L0 && L0.nm > 0;
+    const lt = (l, v, s) => [l, v, s];
+    const pp = (x, f) => hasL0 && x != null ? `${cmpTxt}: ${f(x)}` : '';
+    const lk = [
+      lt('فواتير عليها البطاقة', F.pct(L1.nm / L1.n), `${F.int(L1.nm)} فاتورة · ${pp(L0 && L0.nm / L0.n, F.pct) || 'أول فترة للبرنامج'}`),
+      lt('مبيعات البطاقة', F.pct(L1.sm / L1.s), `${F.money(L1.sm)}${hasL0 ? ' · ' + pp(L0.sm / L0.s, F.pct) : ''}`),
+      lt('أعضاء زاروا', F.int(L1.act), `جدد ${F.int(L1.nw)} · عائدون ${F.int(L1.ret)}${hasL0 ? ' · ' + pp(L0.act, F.int) : ''}`),
+      lt('فاتورة العضو مقابل غيره', F.money(L1.am), `غير العضو: ${F.money(L1.an)}`),
+      lt('فاتورة العضو العائد', L1.ar != null ? F.money(L1.ar) : '—', `بعد أول زيارة بالبطاقة${hasL0 && L0.ar != null ? ' · ' + pp(L0.ar, F.money) : ''}`),
+      lt('أيام زيارة لكل عضو', F.num1(L1.vis / L1.act), hasL0 ? pp(L0.vis / L0.act, F.num1) : 'في الفترة'),
+    ];
+    const lw = [];
+    for (const w of valid) { const k = (await loyStats(w.a, w.b, `DATE '${w.a}'`))[0]; if (k) lw.push({ l: w.l, k }); }
+    const lwShown = lw.slice(lw.findIndex(w => w.k.nm > 0));
+    const cs = (await loyCashiers(`sv WHERE ${W(a, b)}`)).filter(r => r.n >= 50).map(r => ({ ...r, p: r.nm / r.n }));
+    notes.push(`البطاقة الذهبية: ${F.pct(L1.nm / L1.n)} من الفواتير و${F.pct(L1.sm / L1.s)} من المبيعات، ${F.int(L1.act)} عضو زاروا (${F.int(L1.ret)} منهم عائدون)، وفاتورة العضو العائد ${L1.ar != null ? F.money(L1.ar) : '—'} مقابل ${F.money(L1.an)} لغير العضو.`);
+    loyHtml = `<h2>البطاقة الذهبية (النقاط)</h2>
+      <div class="rk" style="grid-template-columns:repeat(3,1fr)">${lk.map(([l, v, s]) => `<div><div class="l">${l}</div><div class="v">${v}</div><div class="p">${s}</div></div>`).join('')}</div>
+      ${lwShown.length > 1 ? tbl(['الفترة', 'فواتير البطاقة', 'مبيعات البطاقة', 'أعضاء زاروا', 'جدد', 'عائدون', 'فاتورة العضو', 'فاتورة العائد', 'فاتورة غير العضو'],
+        lwShown.map((w, i) => `<tr${i === lwShown.length - 1 ? ' style="font-weight:700"' : ''}><td>${esc(w.l)}</td><td class="n">${F.pct(w.k.nm / w.k.n)}</td><td class="n">${F.pct(w.k.sm / w.k.s)}</td><td class="n">${F.int(w.k.act)}</td><td class="n">${F.int(w.k.nw)}</td><td class="n">${F.int(w.k.ret)}</td><td class="n">${w.k.am != null ? F.money(w.k.am) : '—'}</td><td class="n">${w.k.ar != null ? F.money(w.k.ar) : '—'}</td><td class="n">${F.money(w.k.an)}</td></tr>`).join('')) : ''}
+      ${cs.length ? `<p class="note" style="margin:6px 0 0">تسجيل البطاقة حسب الكاشير: ${cs.sort((x, y) => y.p - x.p).map(r => `${esc(r.name)} ${F.pct(r.p)}`).join(' · ')}</p>` : ''}
+      <p class="note" style="margin:3px 0 0">فاتورة العائد = متوسط فاتورة العضو في زياراته بعد أول يوم استعمل فيه البطاقة (المقياس الأدق لأثرها على السلة) · عائدون = استعملوا البطاقة قبل هذه الفترة.</p>`;
+  }
   const trRows = valid.map((w, i) => `<tr${i === valid.length - 1 ? ' style="font-weight:700"' : ''}><td>${esc(w.l)}</td><td class="n">${F.money(w.k.net)}</td><td class="n">${F.int(w.k.n)}</td><td class="n">${F.money(w.k.avg)}</td><td class="n">${F.money(w.k.r)}</td><td class="n">${F.money(w.k.daily)}</td>${hasOn ? `<td class="n">${F.money(w.k.on)}</td><td class="n">${F.money(w.k.tb)}</td>` : ''}</tr>`).join('');
   $('#rpPage').innerHTML = `
     <div class="rh"><div><h1>زاد مارت — ${title}</h1><div class="sub">${esc(S.branch || 'فرع دير غبار')} · ${period}${t === 'week' || t === 'day' || t === 'custom' ? '' : ` (${a} إلى ${b})`} · ${hasP ? `مقارنة بـ${cmpTxt} (${pa} إلى ${pb})` : 'بدون مقارنة'}</div></div>
@@ -3152,6 +3267,7 @@ async function buildMgmtReport(r0) {
         ['الحصة من المبيعات', C[k + 'Sh'] != null ? F.pct(C[k + 'Sh']) : '—', `${cmpTxt}: ${pv(P?.[k + 'Sh'], F.pct)}`],
       ].map(([l, v, s]) => `<div><div class="l">${l}</div><div class="v">${v}</div><div class="p">${s}</div></div>`).join('')}</div>`).join('')}
       <p class="note" style="margin:3px 0 0">الأونلاين = الفواتير على حسابات تطبيق زاد (هند الفايز، أحمد أديب، أحمد أبو ليلى) وباقي فواتير كاشير ONLINE · طلبات = الفواتير على حساب ذمم شركة طلبات — أينما سُجّلت على الكاش.</p>` : ''}
+    ${loyHtml}
     <div class="foot"><span>أُعدّ: ${new Date().toLocaleString('en-GB')}</span><span>${S.syncAt ? 'آخر تحديث من قاعدة البيانات: ' + new Date(S.syncAt).toLocaleString('en-GB') : ''}</span></div>`;
   $('#reportWrap').hidden = false;
   $('#reportWrap').scrollTop = 0;
