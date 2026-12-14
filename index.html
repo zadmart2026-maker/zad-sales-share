@@ -4596,7 +4596,7 @@ async function rerenderForTheme() { if (!S.loaded) return; S.dirty = new Set(TAB
    بعد كل استيراد تُحفظ المبيعات كملف Parquet مضغوط داخل المتصفح، وتُفتح تلقائياً في المرة القادمة.
    البيانات التجريبية لا تُحفظ حتى لا تحل محل البيانات الحقيقية. */
 const IDB = {
-  open() { return new Promise((res, rej) => { const r = indexedDB.open('zadmart', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('zadmart-share', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   async run(mode, fn) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction('kv', mode), req = fn(tx.objectStore('kv')); tx.oncomplete = () => { db.close(); res(req.result); }; tx.onerror = () => { db.close(); rej(tx.error); }; }); },
   get(k) { return this.run('readonly', s => s.get(k)); },
   set(k, v) { return this.run('readwrite', s => s.put(v, k)); },
@@ -4906,7 +4906,7 @@ function rpAllowed(style) {
   return !!k && (!!PERM.profile?.is_admin || PERM.tabs.includes(k));
 }
 const must = r => { if (r.error) throw r.error; return r.data; };
-function wipeLocal() { return new Promise(res => { const r = indexedDB.deleteDatabase('zadmart'); r.onsuccess = r.onerror = r.onblocked = () => res(); }); }
+function wipeLocal() { return new Promise(res => { const r = indexedDB.deleteDatabase('zadmart-share'); r.onsuccess = r.onerror = r.onblocked = () => res(); }); }
 
 async function fetchManifest() {
   const all = [];
@@ -5109,8 +5109,31 @@ async function refreshData(interactive) {
 }
 $('#btnSync').onclick = async () => {
   $('#btnSync').disabled = true;
-  try { await refreshData(true); } catch (e) { console.error(e); toast('تعذر التحديث: ' + e.message); } finally { $('#btnSync').disabled = false; }
+  try { await refreshData(true); lastCheck = Date.now(); } catch (e) { console.error(e); toast('تعذر التحديث: ' + e.message); } finally { $('#btnSync').disabled = false; }
 };
+// صفحة بقيت مفتوحة: عند الرجوع إليها بعد 30 دقيقة من آخر فحص يُجلب الجديد في الخلفية (إلا أثناء تعديل الأهداف)
+let lastCheck = Date.now();
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || AUTO_RP || !S.loaded || S.tgEdit || $('#btnSync').disabled || Date.now() - lastCheck < 30 * 60000) return;
+  lastCheck = Date.now(); $('#btnSync').disabled = true;
+  try { await refreshData(false); } catch (e) { console.error(e); updateStatus(); } finally { $('#btnSync').disabled = false; }
+});
+/** كان الرابط المشترك وبرنامج الجهاز يحفظان في نفس مخزن المتصفح (zadmart) فيكتب كل منهما فوق الآخر. للرابط الآن مخزن
+ *  خاص (zadmart-share)؛ هنا يُزال مرة واحدة ما تركه في المخزن القديم، ويبقى ربط المجلد الخاص ببرنامج الجهاز إن وُجد */
+async function splitOldStore() {
+  if (store.get('zad.split', '')) return;
+  const db = await new Promise((res, rej) => { const r = indexedDB.open('zadmart', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const keys = await new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const desktop = keys.includes('syncDir') || keys.includes('syncState');
+  if (desktop && keys.includes('identity')) await new Promise((res, rej) => {
+    const tx = db.transaction('kv', 'readwrite'), s = tx.objectStore('kv');
+    for (const k of keys) if (String(k).startsWith('f:') || ['fileIndex', 'builtFrom', 'identity', 'salesOld', 'salesCut', 'masterPq', 'cardPq', 'famMap'].includes(k)) s.delete(k);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+  db.close();
+  if (!desktop && (!keys.length || keys.includes('identity'))) await new Promise(res => { const r = indexedDB.deleteDatabase('zadmart'); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+  store.set('zad.split', '1');
+}
 
 /* لوحة الصلاحيات (للمدير فقط؛ السيرفر يرفض تعديلها من غيره) */
 const PM = { users: [], profiles: new Map(), depts: [], grants: [] };
@@ -5181,6 +5204,7 @@ async function startApp(user) {
   $('#btnPerms').hidden = !PERM.profile.is_admin;
   // تغيّر المستخدم أو صلاحياته: لا يبقى في المتصفح شيء من الصلاحيات السابقة
   const identity = JSON.stringify([user.id, PERM.profile.is_admin, S.noProfit, PERM.tabs.slice().sort(), PERM.depts]);
+  try { await splitOldStore(); } catch (e) { console.error(e); }
   let prev = null; try { prev = await IDB.get('identity'); } catch {}
   if (prev !== identity) { await wipeLocal(); await IDB.set('identity', identity); }
   await initDB();
@@ -5190,6 +5214,8 @@ async function startApp(user) {
   if (built && await restoreSales()) {
     S.openSecs = Math.round(performance.now() / 1000);
     updateStatus();
+    // المعروض أولاً هو آخر نسخة محفوظة: يُنبَّه المستخدم إن كانت قديمة حتى لا يظنها آخر البيانات
+    if (S.maxDate < addDays(localToday(), -1)) toast(`المعروض الآن آخر نسخة محفوظة على هذا الجهاز (لغاية ${S.maxDate}). جارٍ جلب الأحدث، وستتحدث الأرقام تلقائياً خلال دقيقة تقريباً.`, 'ok');
     try { await loadRest(); }
     catch (e) {
       // لا يُكمل التحديث والبيانات ناقصة، حتى لا تُحفظ نسخة بلا الأشهر القديمة
