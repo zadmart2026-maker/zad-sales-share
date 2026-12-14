@@ -2304,10 +2304,11 @@ async function renderLoyTrack() {
     r.sd = r.s / r.ndy; r.nd = r.n / r.ndy; r.avg = r.s / r.n; r.pi = r.nm / r.n; r.ps = r.sm / r.s; r.vpa = r.act ? r.vis / r.act : null;
   });
   // قبل البرنامج مقابل بعده (نفس عدد الأيام بحد أقصى 28)
-  const nAfter = Math.min(28, diffDays(st, end) + 1);
-  const k0 = (await loyStats(addDays(st, -28), addDays(st, -1), `DATE '${st}'`))[0], k1 = (await loyStats(st, end, `DATE '${st}'`))[0];
+  // اليوم الجاري غير مكتمل، فلا يدخل في متوسطات «بعد البدء»
+  const full = end >= localToday() && addDays(end, -1) >= st ? addDays(end, -1) : end, nAfter = Math.min(28, diffDays(st, full) + 1);
+  const k0 = (await loyStats(addDays(st, -28), addDays(st, -1), `DATE '${st}'`))[0], k1 = (await loyStats(st, full, `DATE '${st}'`))[0];
   const ch = (x, y) => x != null && y ? `${x >= y ? '+' : ''}${nf((x / y - 1) * 100, 1)}%` : '—';
-  if (k0 && k1) $('#loyTrackNote').innerHTML = `بدأ البرنامج فعلياً ${st} (${nf(diffDays(st, end) + 1)} يوم). المحل كاملاً — 28 يوماً قبله مقابل منذ بدئه: المبيعات اليومية ${F.money(k0.s / k0.ndy)} ← ${F.money(k1.s / k1.ndy)} (${ch(k1.s / k1.ndy, k0.s / k0.ndy)})، الفواتير اليومية ${F.int(k0.n / k0.ndy)} ← ${F.int(k1.n / k1.ndy)} (${ch(k1.n / k1.ndy, k0.n / k0.ndy)})، متوسط الفاتورة ${F.money(k0.s / k0.n)} ← ${F.money(k1.s / k1.n)} (${ch(k1.s / k1.n, k0.s / k0.n)}). التغير يشمل عوامل أخرى (الرواتب، الموسم، العروض)${nAfter < 28 ? '، والفترة بعد البدء ما زالت قصيرة' : ''}.`;
+  if (k0 && k1) $('#loyTrackNote').innerHTML = `بدأ البرنامج فعلياً ${st} (${nf(diffDays(st, full) + 1)} يوم مكتمل). المحل كاملاً — 28 يوماً قبله مقابل منذ بدئه: المبيعات اليومية ${F.money(k0.s / k0.ndy)} ← ${F.money(k1.s / k1.ndy)} (${ch(k1.s / k1.ndy, k0.s / k0.ndy)})، الفواتير اليومية ${F.int(k0.n / k0.ndy)} ← ${F.int(k1.n / k1.ndy)} (${ch(k1.n / k1.ndy, k0.n / k0.ndy)})، متوسط الفاتورة ${F.money(k0.s / k0.n)} ← ${F.money(k1.s / k1.n)} (${ch(k1.s / k1.n, k0.s / k0.n)}). التغير يشمل عوامل أخرى (الرواتب، الموسم، العروض)${nAfter < 28 ? '، والفترة بعد البدء ما زالت قصيرة' : ''}.`;
   const shown = rows.filter(r => r.k >= (g === 'day' ? addDays(st, -14) : a));
   mount('chLoyTrack', {
     grid: { left: 10, right: 10, top: 34, bottom: 6, containLabel: true },
