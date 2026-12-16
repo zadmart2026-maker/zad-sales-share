@@ -1862,7 +1862,7 @@ const STAFF_URL = 'https://njtoxosnabpfbwrqvoxv.supabase.co';
 const STAFF_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5qdG94b3NuYWJwZmJ3cnF2b3h2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk4MjIzMDksImV4cCI6MjEwNTM5ODMwOX0.Zih5Cjszh94-Cp8_oDylqfttahScG2lwC9odJVMXUEE';
 let staffClient = null;
 const staffSb = () => staffClient || (staffClient = window.supabase.createClient(STAFF_URL, STAFF_KEY, { auth: { persistSession: true, storageKey: 'zad-staff-expiry' } }));
-const EXP_STATUS = { pending: 'بانتظار المعالجة', discounted: 'تم تخفيضه', returned: 'أُرجع للمورد', damaged: 'تم إتلافه', sold: 'بِيع', moved: 'نُقل للواجهة', checked: 'تم التحقق' };
+const EXP_STATUS = { pending: 'بانتظار المعالجة', discounted: 'تم تخفيضه', returned: 'أُرجع للمورد', damaged: 'تم إتلافه', sold: 'بِيع', moved: 'نُقل للواجهة', checked: 'تم التحقق', warranty: 'بضاعة مكفولة' };
 const EXP = { win: '30', status: 'pending', dept: '', text: '', rows: [] };
 async function renderExpiry() {
   const sbx = staffSb();
@@ -4602,6 +4602,8 @@ const IDB = {
   get(k) { return this.run('readonly', s => s.get(k)); },
   set(k, v) { return this.run('readwrite', s => s.put(v, k)); },
   del(k) { return this.run('readwrite', s => s.delete(k)); },
+  /** عدة مفاتيح في قراءة واحدة، حتى لا تكتب صفحة أخرى بينها */
+  async getMany(keys) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction('kv'), s = tx.objectStore('kv'), out = []; keys.forEach((k, i) => { const r = s.get(k); r.onsuccess = () => { out[i] = r.result; }; }); tx.oncomplete = () => { db.close(); res(out); }; tx.onerror = () => { db.close(); rej(tx.error); }; }); },
 };
 /** تُحفظ الأشهر الأخيرة منفصلة عن الأقدم حتى يبدأ العرض منها فوراً. months = الأشهر المتغيّرة (بدونها يُحفظ كل شيء) */
 async function parquetOf(where, file) {
@@ -4615,12 +4617,14 @@ async function persistSales(months = null) {
   try {
     const mx = (await q(`SELECT strftime(MAX(ts), '%Y-%m-%d') m FROM sales`))[0].m;
     const d = D(monthStart(mx)); d.setUTCMonth(d.getUTCMonth() - RECENT_MONTHS);
-    const cut = iso(d), prev = await IDB.get('salesCut');
-    const rewriteOld = !months || prev !== cut || [...months].some(m => m + '-01' < cut);
+    const cut = iso(d), [prev, disk] = await IDB.getMany(['salesCut', 'builtFrom']);
+    // إذا حفظت صفحة أخرى للرابط بعد هذه، فالجزء الأقدم المحفوظ ليس جزء هذه الصفحة، فيُعاد حفظه أيضاً
+    const rewriteOld = !months || prev !== cut || (disk ?? null) !== S.diskBuilt || [...months].some(m => m + '-01' < cut);
     const recent = await parquetOf(`ts >= TIMESTAMP '${cut}'`, 'zad_store.parquet');
     const old = rewriteOld ? await parquetOf(`ts < TIMESTAMP '${cut}'`, 'zad_store_old.parquet') : null;
-    // كتابة واحدة حتى لا يبقى الحد الفاصل مختلفاً بين الجزأين (فتتكرر أسطر) إذا انقطع الحفظ في منتصفه
-    await IDB.run('readwrite', s => { s.put(recent, 'sales'); if (old) s.put(old, 'salesOld'); s.put(cut, 'salesCut'); return s.put(new Date().toISOString(), 'savedAt'); });
+    // كتابة واحدة (مع قائمة الملفات التي بُنيت منها) حتى لا يختلف المحفوظ عن قائمته إذا انقطع الحفظ أو حفظت صفحة أخرى
+    await IDB.run('readwrite', s => { s.put(recent, 'sales'); if (old) s.put(old, 'salesOld'); s.put(cut, 'salesCut'); if (S.built) s.put(S.built, 'builtFrom'); return s.put(new Date().toISOString(), 'savedAt'); });
+    S.diskBuilt = S.built ?? null;
     S.saved = true; updateStatus();
   } catch (e) { console.error(e); toast('تعذر حفظ البيانات على هذا الجهاز، وسيُعاد تحميلها في الفتح القادم.'); }
 }
@@ -4658,9 +4662,11 @@ async function restoreDeleted() {
   } catch (e) { console.error(e); }
 }
 async function restoreSales() {
-  let buf = null;
-  try { buf = await IDB.get('sales'); } catch (e) { console.error(e); return false; }
-  if (!buf) return false;
+  let buf = null, built = null, cut = null;
+  try { [buf, built, cut] = await IDB.getMany(['sales', 'builtFrom', 'salesCut']); } catch (e) { console.error(e); return false; }
+  if (!buf || !built) return false;
+  // ما في ذاكرة هذه الصفحة هو المرجع للتحديث، وليس آخر ما حفظته أي صفحة مفتوحة أخرى
+  S.built = S.diskBuilt = built; S.restCut = cut;
   busy('جارٍ فتح البيانات المحفوظة…');
   try {
     await S.db.registerFileBuffer('zad_restore.parquet', new Uint8Array(buf));
@@ -5065,11 +5071,11 @@ async function buildFromFiles(list, ch = null) {
     // ربط العائلات يُعاد حسابه فقط إذا تغيّر دليل الأصناف
     const famSame = !!ch && !ch.master;
     S.famReady = famSame;
+    S.built = list.map(m => m.path).join('\n');
     await onDataLoaded();
     await persistSales(ch ? ch.sales : null);
     if (!ch || ch.refs.size || mVoids.size || mOff.size || ch.users) await persistDeleted();
     if (!famSame) await persistTable('fam_map', 'famMap').catch(e => console.error(e));
-    await IDB.set('builtFrom', list.map(m => m.path).join('\n'));
   } finally {
     for (const fn of reg) try { await S.db.dropFile(fn); } catch {}
     if (ch) S.quiet = false; else busy();
@@ -5080,11 +5086,13 @@ async function loadRest() {
   $('#status').textContent = 'البيانات الأخيرة جاهزة · جارٍ تحميل الأشهر الأقدم في الخلفية…';
   await restoreDeleted();
   S.repDirty = true;   // المخزون وصل الآن، فيُعاد تحديد الباركود الرئيسي لكل بطاقة
-  const old = await IDB.get('salesOld');
+  const [old, cut] = await IDB.getMany(['salesOld', 'salesCut']);
+  if (cut !== S.restCut) S.diskBuilt = null;   // صفحة أخرى حفظت بينهما: يُعاد حفظ الجزأين في الحفظ القادم
   if (old) {
     await S.db.registerFileBuffer('zad_restore_old.parquet', new Uint8Array(old));
     await q(`SET preserve_insertion_order = false`);
-    await q(`INSERT INTO sales SELECT * FROM read_parquet('zad_restore_old.parquet')`);
+    // ما قبل حد الجزء الأخير الذي فُتح فقط، حتى لا تتكرر أسطر إن تغيّر الحد
+    await q(`INSERT INTO sales SELECT * FROM read_parquet('zad_restore_old.parquet')${S.restCut ? ` WHERE ts < TIMESTAMP '${S.restCut}'` : ''}`);
     await q(`SET preserve_insertion_order = true`);
     await S.db.dropFile('zad_restore_old.parquet');
   }
@@ -5098,10 +5106,14 @@ async function refreshData(interactive) {
   const list = await fetchManifest();
   if (!list.some(m => m.ds === 'lines')) { $('#status').textContent = 'لا توجد بيانات متاحة لحسابك بعد. تواصل مع الإدارة.'; return; }
   await fetchFiles(list);
-  const built = await IDB.get('builtFrom');
+  const built = S.built;
   if (!S.loaded || !built) await buildFromFiles(list);
   else {
     const ch = diffFiles(built.split('\n'), list);
+    // إصلاح ذاتي: شهر له ملفات مبيعات على السيرفر وليس في البيانات المفتوحة يُعاد بناؤه
+    const have = new Set((await q(`SELECT DISTINCT strftime(ts, '%Y-%m') m FROM sales`)).map(r => r.m)), size = {};
+    for (const m of list) if (m.ds === 'lines') size[m.name] = (size[m.name] || 0) + m.size;
+    for (const [mo, n] of Object.entries(size)) if (n > 2000 && !have.has(mo)) { ch.sales.add(mo); ch.any = true; }
     if (!ch.any) { updateStatus(); if (interactive) toast('البيانات محدّثة، لا يوجد جديد.', 'ok'); return; }
     await buildFromFiles(list, ch);
   }
@@ -5211,8 +5223,7 @@ async function startApp(user) {
   await initDB();
   await loadMasterFromStore();
   // فتح سريع مما حُفظ على هذا الجهاز: الأشهر الأخيرة أولاً، ثم الأقدم، ثم جلب ما تغيّر
-  let built = null; try { built = await IDB.get('builtFrom'); } catch {}
-  if (built && await restoreSales()) {
+  if (await restoreSales()) {
     S.openSecs = Math.round(performance.now() / 1000);
     updateStatus();
     // المعروض أولاً هو آخر نسخة محفوظة: يُنبَّه المستخدم إن كانت قديمة حتى لا يظنها آخر البيانات
