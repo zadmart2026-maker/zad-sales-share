@@ -5107,7 +5107,9 @@ async function refreshData(interactive) {
   if (!list.some(m => m.ds === 'lines')) { $('#status').textContent = 'لا توجد بيانات متاحة لحسابك بعد. تواصل مع الإدارة.'; return; }
   await fetchFiles(list);
   const built = S.built;
-  if (!S.loaded || !built) await buildFromFiles(list);
+  // مرة واحدة: إعادة بناء كاملة من الملفات المحفوظة لتنظيف نسخ تكررت فيها جداول (التوالف مثلاً) بسبب تحديثين متزامنين قديماً
+  const clean = await IDB.get('cleanV');
+  if (!S.loaded || !built || clean !== 1) { await buildFromFiles(list); await IDB.set('cleanV', 1); }
   else {
     const ch = diffFiles(built.split('\n'), list);
     // إصلاح ذاتي: شهر له ملفات مبيعات على السيرفر وليس في البيانات المفتوحة يُعاد بناؤه
@@ -5120,16 +5122,25 @@ async function refreshData(interactive) {
   updateStatus();
   if (interactive) toast('تم تحديث البيانات.', 'ok');
 }
+/** تحديث واحد فقط في كل مرة: تحديثان متزامنان (التلقائي عند الفتح + ضغطة الزر) كان كل منهما يحذف ثم يضيف،
+ *  فتتكرر جداول (التوالف مضاعفة) أو يضيع شهر كامل */
+let refreshRunning = null;
+function refreshOnce(interactive) {
+  if (refreshRunning) { if (interactive) toast('التحديث يعمل الآن، انتظر حتى ينتهي.', 'ok'); return refreshRunning; }
+  refreshRunning = refreshData(interactive).finally(() => { refreshRunning = null; });
+  return refreshRunning;
+}
 $('#btnSync').onclick = async () => {
+  if (refreshRunning) return refreshOnce(true);
   $('#btnSync').disabled = true;
-  try { await refreshData(true); lastCheck = Date.now(); } catch (e) { console.error(e); toast('تعذر التحديث: ' + e.message); } finally { $('#btnSync').disabled = false; }
+  try { await refreshOnce(true); lastCheck = Date.now(); } catch (e) { console.error(e); toast('تعذر التحديث: ' + e.message); } finally { $('#btnSync').disabled = false; }
 };
 // صفحة بقيت مفتوحة: عند الرجوع إليها بعد 30 دقيقة من آخر فحص يُجلب الجديد في الخلفية (إلا أثناء تعديل الأهداف)
 let lastCheck = Date.now();
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || AUTO_RP || !S.loaded || S.tgEdit || $('#btnSync').disabled || Date.now() - lastCheck < 30 * 60000) return;
+  if (document.hidden || AUTO_RP || !S.loaded || S.tgEdit || refreshRunning || $('#btnSync').disabled || Date.now() - lastCheck < 30 * 60000) return;
   lastCheck = Date.now(); $('#btnSync').disabled = true;
-  try { await refreshData(false); } catch (e) { console.error(e); updateStatus(); } finally { $('#btnSync').disabled = false; }
+  try { await refreshOnce(false); } catch (e) { console.error(e); updateStatus(); } finally { $('#btnSync').disabled = false; }
 });
 /** كان الرابط المشترك وبرنامج الجهاز يحفظان في نفس مخزن المتصفح (zadmart) فيكتب كل منهما فوق الآخر. للرابط الآن مخزن
  *  خاص (zadmart-share)؛ هنا يُزال مرة واحدة ما تركه في المخزن القديم، ويبقى ربط المجلد الخاص ببرنامج الجهاز إن وُجد */
@@ -5236,7 +5247,7 @@ async function startApp(user) {
     }
   }
   $('#btnSync').disabled = false;
-  try { await refreshData(false); }
+  try { await refreshOnce(false); }
   catch (e) {
     // البيانات المحفوظة تبقى معروضة إذا تعذر جلب الجديد
     if (!S.loaded) throw e;
