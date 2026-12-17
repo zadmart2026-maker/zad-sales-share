@@ -1111,7 +1111,7 @@ async function makeView() {
     // تجميع الباركودات تحت بطاقة الصنف مثل تقارير النظام: كل باركود يُستبدل بالباركود الرئيسي لبطاقته
     // (باركود البطاقة في جدول المخزون، وإلا أصغر باركود فيها) — فتظهر كل شاشات اللوحة بالصنف وليس بالباركود
     await q(`CREATE OR REPLACE TABLE code_rep AS
-      WITH st AS (SELECT item_code AS card, ANY_VALUE(code) AS code FROM stock WHERE NULLIF(item_code, '') IS NOT NULL GROUP BY 1),
+      WITH st AS (SELECT trim(item_code) AS card, ANY_VALUE(trim(code)) AS code FROM stock WHERE NULLIF(trim(item_code), '') IS NOT NULL GROUP BY 1),
       mn AS (SELECT card, MIN(code) AS code FROM card_map GROUP BY card)
       SELECT c.code, c.card, COALESCE(st.code, mn.code) AS rep FROM card_map c JOIN mn USING (card) LEFT JOIN st USING (card)`);
     S.cards = (await q(`SELECT COUNT(*) n FROM code_rep`))[0].n > 0;
@@ -4832,7 +4832,7 @@ async function runSync(interactive) {
       // التواريخ الفارغة في Solid Soft تأتي 1900-01-01
       if (r.t === 'stock') {
         S.famDirty = true;   // الباركود الرئيسي لكل بطاقة يُؤخذ من المخزون
-        await q(`UPDATE stock SET last_rec = CASE WHEN last_rec < DATE '2000-01-01' THEN NULL ELSE last_rec END, last_purch = CASE WHEN last_purch < DATE '2000-01-01' THEN NULL ELSE last_purch END,
+        await q(`UPDATE stock SET code = trim(code), item_code = trim(item_code), last_rec = CASE WHEN last_rec < DATE '2000-01-01' THEN NULL ELSE last_rec END, last_purch = CASE WHEN last_purch < DATE '2000-01-01' THEN NULL ELSE last_purch END,
           last_sale = CASE WHEN last_sale < DATE '2000-01-01' THEN NULL ELSE last_sale END`);
         S.stockAt = new Date(f.lastModified).toISOString();
       }
@@ -5027,7 +5027,7 @@ async function buildFromFiles(list, ch = null) {
       if (files.length) await q(`INSERT INTO ${r.t} SELECT * FROM read_csv([${files.join(', ')}], header = true, quote = '"', columns = ${csvCols(r.cols)})`);
     }
     if (!ch || ch.refs.has(first('stock_c', 'stock'))) {
-      await q(`UPDATE stock SET last_rec = CASE WHEN last_rec < DATE '2000-01-01' THEN NULL ELSE last_rec END, last_purch = CASE WHEN last_purch < DATE '2000-01-01' THEN NULL ELSE last_purch END, last_sale = CASE WHEN last_sale < DATE '2000-01-01' THEN NULL ELSE last_sale END`);
+      await q(`UPDATE stock SET code = trim(code), item_code = trim(item_code), last_rec = CASE WHEN last_rec < DATE '2000-01-01' THEN NULL ELSE last_rec END, last_purch = CASE WHEN last_purch < DATE '2000-01-01' THEN NULL ELSE last_purch END, last_sale = CASE WHEN last_sale < DATE '2000-01-01' THEN NULL ELSE last_sale END`);
       S.stockAt = S.syncAt || null;
     }
     // أسطر البيع: الملف الأساسي، والكلفة والكاشير من ملفات منفصلة حسب الصلاحية. عند التحديث يُستبدل الشهر المتغيّر فقط
