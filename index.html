@@ -2347,11 +2347,13 @@ const MB_SEG = {
   champ: ['الأوفياء', 'زاروا 4 مرات أو أكثر وآخر زيارة خلال أسبوعين — كافئهم (نقاط إضافية أو هدية صغيرة) وحافظ عليهم'],
   active: ['نشطون', 'زاروا خلال آخر 30 يوماً — اعرض عليهم أصنافاً من أقسام لا يشترون منها'],
   new: ['جدد', 'أول زيارة خلال آخر 30 يوماً وزاروا مرة أو مرتين — رسالة ترحيب وعرض للزيارة الثانية'],
+  late: ['تأخروا عن عادتهم', 'كانوا يزورون بانتظام وغابوا ضعف مدتهم المعتادة (أسبوع على الأقل) — اتصال أو رسالة بعرض الآن، قبل أن ينقطعوا'],
+  once: ['زاروا مرة ولم يرجعوا', 'استعملوا البطاقة مرة واحدة قبل 10 أيام أو أكثر — ذكّرهم بنقاطهم وبعرض للزيارة الثانية'],
   risk: ['بدأوا يغيبون', 'آخر زيارة قبل 31–60 يوماً — تواصل معهم بعرض قبل أن تخسرهم'],
   lost: ['منقطعون', 'لا زيارة منذ أكثر من 60 يوماً — حملة استعادة بعرض قوي'],
   none: ['بدون فواتير على البطاقة', 'مسجلون بلا أي فاتورة باسمهم — ذكّر الكاشيرية بطلب رقم الزبون عند كل فاتورة'],
 };
-const MB_ORDER = ['champ', 'active', 'new', 'risk', 'lost', 'none'];
+const MB_ORDER = ['champ', 'active', 'new', 'late', 'once', 'risk', 'lost', 'none'];
 const MB_POINT_VALUE = 0.01;   // قيمة النقطة حسب إعداد Solid Soft (POSCompanyInfo.PointValue)
 const DOW_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 let MB_MAP = new Map();
@@ -2379,7 +2381,7 @@ async function renderMembers() {
       date_diff('day', a.d2, ${to}) AS rec, date_diff('day', a.d1, ${to}) AS age,
       CASE WHEN a.v > 1 THEN date_diff('day', a.d1, a.d2) / (a.v - 1) END AS gap
       FROM members m LEFT JOIN a ON a.cust = m.no)
-    SELECT *, CASE WHEN v = 0 THEN 'none' WHEN age <= 30 AND v <= 2 THEN 'new' WHEN rec <= 14 AND v >= 4 THEN 'champ'
+    SELECT *, CASE WHEN v = 0 THEN 'none' WHEN v >= 2 AND rec <= 30 AND rec >= GREATEST(7, 2 * gap) THEN 'late' WHEN v = 1 AND rec BETWEEN 10 AND 30 THEN 'once' WHEN age <= 30 AND v <= 2 THEN 'new' WHEN rec <= 14 AND v >= 4 THEN 'champ'
       WHEN rec <= 30 THEN 'active' WHEN rec <= 60 THEN 'risk' ELSE 'lost' END AS seg FROM b`);
 
   // بطاقات الفترة المحددة
@@ -3243,11 +3245,16 @@ async function buildMgmtReport(r0) {
     for (const w of valid) { const k = (await loyStats(w.a, w.b, `DATE '${w.a}'`))[0]; if (k) lw.push({ l: w.l, k }); }
     const lwShown = lw.slice(lw.findIndex(w => w.k.nm > 0));
     const cs = (await loyCashiers(`sv WHERE ${W(a, b)}`)).filter(r => r.n >= 50).map(r => ({ ...r, p: r.nm / r.n }));
+    // أعداد فقط (بدون أسماء): من يحتاج متابعة حتى نهاية الفترة، بنفس تعريف شرائح «الزبائن المسجلين»
+    const lp = (await q(`WITH i AS (SELECT inv, MIN(d) d, ANY_VALUE(cust) cust FROM sv WHERE inv NOT LIKE 'R|%' AND d <= DATE '${b}' AND ${LOY_MEM} GROUP BY inv),
+      m AS (SELECT COUNT(*) v, date_diff('day', MAX(d), DATE '${b}') rec, CASE WHEN COUNT(*) > 1 THEN date_diff('day', MIN(d), MAX(d)) / (COUNT(*) - 1) END gap FROM i GROUP BY cust)
+      SELECT COUNT(*) FILTER (WHERE v >= 2 AND rec <= 30 AND rec >= GREATEST(7, 2 * gap)) late, COUNT(*) FILTER (WHERE v = 1 AND rec BETWEEN 10 AND 30) once FROM m`))[0];
     notes.push(`البطاقة الذهبية: ${F.pct(L1.nm / L1.n)} من الفواتير و${F.pct(L1.sm / L1.s)} من المبيعات، ${F.int(L1.act)} عضو زاروا (${F.int(L1.ret)} منهم عائدون)، وفاتورة العضو العائد ${L1.ar != null ? F.money(L1.ar) : '—'} مقابل ${F.money(L1.an)} لغير العضو.`);
     loyHtml = `<h2>البطاقة الذهبية (النقاط)</h2>
       <div class="rk" style="grid-template-columns:repeat(3,1fr)">${lk.map(([l, v, s]) => `<div><div class="l">${l}</div><div class="v">${v}</div><div class="p">${s}</div></div>`).join('')}</div>
       ${lwShown.length > 1 ? tbl(['الفترة', 'فواتير البطاقة', 'مبيعات البطاقة', 'أعضاء زاروا', 'جدد', 'عائدون', 'فاتورة العضو', 'فاتورة العائد', 'فاتورة غير العضو'],
         lwShown.map((w, i) => `<tr${i === lwShown.length - 1 ? ' style="font-weight:700"' : ''}><td>${esc(w.l)}</td><td class="n">${F.pct(w.k.nm / w.k.n)}</td><td class="n">${F.pct(w.k.sm / w.k.s)}</td><td class="n">${F.int(w.k.act)}</td><td class="n">${F.int(w.k.nw)}</td><td class="n">${F.int(w.k.ret)}</td><td class="n">${w.k.am != null ? F.money(w.k.am) : '—'}</td><td class="n">${w.k.ar != null ? F.money(w.k.ar) : '—'}</td><td class="n">${F.money(w.k.an)}</td></tr>`).join('')) : ''}
+      ${lp.late + lp.once ? `<p class="note" style="margin:6px 0 0"><b>للمتابعة:</b> ${F.int(lp.late)} عضو تأخروا عن عادتهم بالزيارة، و${F.int(lp.once)} زاروا مرة واحدة ولم يرجعوا (القوائم بالأسماء والتلفونات في تبويب «الزبائن المسجلين»).</p>` : ''}
       ${cs.length ? `<p class="note" style="margin:6px 0 0">تسجيل البطاقة حسب الكاشير: ${cs.sort((x, y) => y.p - x.p).map(r => `${esc(r.name)} ${F.pct(r.p)}`).join(' · ')}</p>` : ''}
       <p class="note" style="margin:3px 0 0">فاتورة العائد = متوسط فاتورة العضو في زياراته بعد أول يوم استعمل فيه البطاقة (المقياس الأدق لأثرها على السلة) · عائدون = استعملوا البطاقة قبل هذه الفترة.</p>`;
   }
